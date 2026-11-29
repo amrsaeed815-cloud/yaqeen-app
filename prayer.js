@@ -1,4 +1,3 @@
-
 (function () {
   "use strict";
 
@@ -339,6 +338,10 @@
             تجربة الإشعارات
           </button>
 
+          <button type="button" id="enable-exact-prayer-alarms">
+            السماح بالتنبيه الدقيق للأذان على أندرويد
+          </button>
+
           <p id="prayer-notification-status">
             حالة الإشعارات غير محددة
           </p>
@@ -405,6 +408,9 @@
 
     document.getElementById("test-prayer-notification")
       ?.addEventListener("click", testNotification);
+
+    document.getElementById("enable-exact-prayer-alarms")
+      ?.addEventListener("click", requestNativeExactAlarmPermission);
 
     updateNotificationStatus();
     updateLocationLabel();
@@ -646,6 +652,18 @@
     if (key === "adhanEnabled" || key === "iqamaEnabled") {
       connectLegacyPrayerSettings();
     }
+
+    if ([
+      "adhanEnabled",
+      "adhanMode",
+      "adhanVoice",
+      "adhanVolume",
+      "duaEnabled",
+      "duaVolume",
+      "timeOffsetMinutes"
+    ].includes(key)) {
+      scheduleNativePrayerAlarms();
+    }
   }
 
   // ==========================================
@@ -698,6 +716,7 @@
       );
 
       renderPrayerTimes();
+      scheduleNativePrayerAlarms();
 
       setText(
         "prayer-audio-status",
@@ -1172,12 +1191,217 @@
   }
 
   // ==========================================
-  // الربط مع نظام الأذان في Android
+  // جدولة الأذان الأصلي في Android
   // ==========================================
+
+  let nativeScheduleRunning = false;
+  let nativeScheduleQueued = false;
+  let lastNativeScheduleSignature = "";
 
   function getNativePrayerPlugin() {
     return window.Capacitor?.Plugins?.YaqeenPrayer || null;
   }
+
+  function getDateForApi(date) {
+    return [
+      String(date.getDate()).padStart(2, "0"),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      date.getFullYear()
+    ].join("-");
+  }
+
+  async function fetchTimingsForNativeSchedule(date) {
+    const url =
+      "https://api.aladhan.com/v1/timings/" +
+      getDateForApi(date) +
+      "?latitude=" + encodeURIComponent(locationData.latitude) +
+      "&longitude=" + encodeURIComponent(locationData.longitude) +
+      "&method=" + METHOD;
+
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      throw new Error("تعذر تحميل مواقيت الأيام القادمة");
+    }
+
+    const result = await response.json();
+
+    if (!result.data || !result.data.timings) {
+      throw new Error("بيانات مواقيت الأيام القادمة غير صحيحة");
+    }
+
+    return result.data.timings;
+  }
+
+  function buildNativeScheduleForDay(day, timings, schedules) {
+    PRAYERS.forEach(prayer => {
+      const prayerSettings = settings[prayer.id];
+
+      if (
+        !prayerSettings ||
+        !prayerSettings.adhanEnabled ||
+        prayerSettings.adhanMode !== "auto"
+      ) {
+        return;
+      }
+
+      const rawTime = String(timings[prayer.id] || "").split(" ")[0];
+      const parts = rawTime.split(":");
+      const hour = Number(parts[0]);
+      const minute = Number(parts[1]);
+
+      if (
+        !Number.isFinite(hour) ||
+        !Number.isFinite(minute) ||
+        hour < 0 || hour > 23 ||
+        minute < 0 || minute > 59
+      ) {
+        return;
+      }
+
+      const date = new Date(day);
+      date.setHours(hour, minute, 0, 0);
+      date.setMinutes(
+        date.getMinutes() + prayerSettings.timeOffsetMinutes
+      );
+
+      if (date.getTime() <= Date.now()) return;
+
+      const voice = ADHANS[prayerSettings.adhanVoice] || ADHANS.rifaat;
+
+      schedules.push({
+        time: date.getTime(),
+        name: prayer.name,
+        sound: voice.file === ADHANS.naqshbandi.file
+          ? "yaqeen_nashqbandi"
+          : "yaqeen_mohamed_refaat",
+        dua: prayerSettings.duaEnabled === true
+      });
+    });
+  }
+
+  async function requestNativeExactAlarmPermission() {
+    const plugin = getNativePrayerPlugin();
+
+    if (!plugin || typeof plugin.requestExactAlarmPermission !== "function") {
+      setText(
+        "prayer-notification-status",
+        "إعداد التنبيه الدقيق متاح داخل نسخة أندرويد من التطبيق."
+      );
+      return;
+    }
+
+    try {
+      await plugin.requestExactAlarmPermission();
+
+      setText(
+        "prayer-notification-status",
+        "إذا ظهرت إعدادات أندرويد، فعّل السماح بالتنبيهات الدقيقة ثم ارجع إلى يقين."
+      );
+    } catch (error) {
+      console.error("تعذر طلب صلاحية التنبيه الدقيق:", error);
+      setText(
+        "prayer-notification-status",
+        "تعذر فتح إعدادات التنبيه الدقيق. راجع أذونات التطبيق في أندرويد."
+      );
+    }
+  }
+
+  async function scheduleNativePrayerAlarms() {
+    const plugin = getNativePrayerPlugin();
+
+    if (!plugin || typeof plugin.schedule !== "function") {
+      return;
+    }
+
+    if (nativeScheduleRunning) {
+      nativeScheduleQueued = true;
+      return;
+    }
+
+    const signature = JSON.stringify({
+      date: todayKey(),
+      location: locationData,
+      settings
+    });
+
+    if (signature === lastNativeScheduleSignature) {
+      return;
+    }
+
+    nativeScheduleRunning = true;
+
+    try {
+      // نحضر مواقيت 7 أيام كاملة حتى تظل التنبيهات موجودة والتطبيق مغلقًا.
+      // إذا فشل تحميل أي يوم، لا نلغي الجدولة القديمة.
+      const days = [];
+
+      for (let offset = 0; offset < 7; offset++) {
+        const day = new Date();
+        day.setHours(0, 0, 0, 0);
+        day.setDate(day.getDate() + offset);
+
+        const timings = offset === 0 && prayerTimes
+          ? prayerTimes
+          : await fetchTimingsForNativeSchedule(day);
+
+        days.push({ day, timings });
+      }
+
+      const schedules = [];
+
+      days.forEach(item => {
+        buildNativeScheduleForDay(
+          item.day,
+          item.timings,
+          schedules
+        );
+      });
+
+      schedules.sort((a, b) => a.time - b.time);
+
+      const result = await plugin.schedule({ schedules });
+
+      if (result && result.permissionRequired) {
+        setText(
+          "prayer-notification-status",
+          "يلزم السماح بالتنبيهات الدقيقة من الزر الموجود أعلاه حتى يعمل الأذان والتطبيق مغلق."
+        );
+        return;
+      }
+
+      if (result && result.scheduled) {
+        lastNativeScheduleSignature = signature;
+        setText(
+          "prayer-notification-status",
+          "تمت جدولة " + (result.count || 0) +
+          " موعد أذان للأيام السبعة القادمة على أندرويد."
+        );
+      }
+
+    } catch (error) {
+      console.error("تعذرت جدولة الأذان على أندرويد:", error);
+      setText(
+        "prayer-notification-status",
+        "تعذر تحديث جدول الأذان. تأكد من الإنترنت، وستظل الجدولة السابقة كما هي."
+      );
+    } finally {
+      nativeScheduleRunning = false;
+
+      if (nativeScheduleQueued) {
+        nativeScheduleQueued = false;
+        lastNativeScheduleSignature = "";
+        scheduleNativePrayerAlarms();
+      }
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      lastNativeScheduleSignature = "";
+      scheduleNativePrayerAlarms();
+    }
+  });
 
   // ==========================================
   // بدء النظام
