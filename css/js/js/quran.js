@@ -2,7 +2,8 @@
   "use strict";
 
   // ==========================================
-  // يقين - القرآن الكريم والتخزين دون إنترنت
+  // يقين - القرآن الكريم
+  // تصميم احترافي + قراءة + استماع + حفظ دون إنترنت
   // ==========================================
 
   const API = "https://mp3quran.net/api/v3";
@@ -85,26 +86,184 @@
     audio.after(reader);
   }
 
-  status.style.cssText =
-    "text-align:center;padding:10px;line-height:1.8;";
+  // ==========================================
+  // التصميم الاحترافي
+  // ==========================================
 
-  audio.style.cssText =
-    "display:block;width:100%;margin:15px auto;";
+  const style = document.createElement("style");
 
-  reader.style.cssText =
-    "direction:rtl;text-align:justify;line-height:2.5;font-size:22px;padding:15px;";
+  style.textContent = `
+    #quran-status {
+      direction:rtl;
+      text-align:center;
+      padding:13px;
+      margin:14px 0;
+      color:#e8c477;
+      background:linear-gradient(135deg,#102f32,#081b20);
+      border:1px solid rgba(229,184,92,.4);
+      border-radius:15px;
+      line-height:1.9;
+      font-size:14px;
+    }
+
+    #quran-audio {
+      display:block;
+      width:100%;
+      margin:16px auto;
+      accent-color:#d8ad55;
+    }
+
+    #quran-text {
+      direction:rtl;
+      text-align:justify;
+      line-height:2.5;
+      font-size:23px;
+      padding:18px;
+      margin:16px 0;
+      color:#f4ead1;
+      background:linear-gradient(145deg,#102e30,#091b20);
+      border:1px solid rgba(229,184,92,.3);
+      border-radius:18px;
+    }
+
+    .yaqeen-quran-toolbar {
+      display:flex;
+      flex-wrap:wrap;
+      justify-content:center;
+      gap:10px;
+      margin:16px 0;
+    }
+
+    .yaqeen-surah-card {
+      direction:rtl;
+      padding:17px;
+      margin:13px 0;
+      border:1px solid rgba(229,184,92,.35);
+      border-radius:19px;
+      background:linear-gradient(145deg,#123b38,#0a2429);
+      box-shadow:0 5px 16px rgba(0,0,0,.2);
+    }
+
+    .yaqeen-surah-title {
+      color:#e8c477;
+      font-size:19px;
+      font-weight:700;
+      margin:2px 0 16px;
+      text-align:right;
+    }
+
+    .yaqeen-surah-actions {
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:10px;
+    }
+
+    .yaqeen-quran-btn {
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      gap:7px;
+      width:100%;
+      min-height:47px;
+      padding:11px 9px;
+      border-radius:13px;
+      border:1px solid rgba(229,184,92,.55);
+      color:#f4dfaa;
+      background:linear-gradient(145deg,#174b42,#0b292d);
+      font-family:inherit;
+      font-size:14px;
+      font-weight:700;
+      cursor:pointer;
+      transition:transform .18s ease,filter .18s ease;
+    }
+
+    .yaqeen-quran-btn:active {
+      transform:scale(.97);
+      filter:brightness(1.2);
+    }
+
+    .yaqeen-quran-btn:disabled {
+      opacity:.55;
+      cursor:not-allowed;
+    }
+
+    .yaqeen-listen-btn {
+      color:#10251e;
+      background:linear-gradient(135deg,#e9c777,#c99b43);
+      border:1px solid #f4d995;
+      box-shadow:0 3px 10px rgba(201,155,67,.2);
+    }
+
+    .yaqeen-read-btn {
+      color:#e8f4e9;
+      background:linear-gradient(135deg,#176052,#103c38);
+      border:1px solid rgba(91,190,157,.6);
+    }
+
+    .yaqeen-download-btn {
+      grid-column:1 / -1;
+      color:#e7d5a5;
+      background:linear-gradient(135deg,#263d3b,#142b2e);
+      border:1px solid rgba(229,184,92,.35);
+    }
+
+    .yaqeen-quran-info {
+      direction:rtl;
+      text-align:center;
+      color:#e5c477;
+      padding:11px;
+      line-height:1.9;
+      font-size:13px;
+    }
+
+    .yaqeen-source-note {
+      direction:rtl;
+      text-align:center;
+      color:#b9c9c3;
+      font-size:12px;
+      line-height:1.9;
+      margin-top:18px;
+      border-top:1px solid rgba(229,184,92,.2);
+      padding-top:12px;
+    }
+
+    .yaqeen-ayah {
+      cursor:pointer;
+      border-radius:5px;
+    }
+
+    .yaqeen-ayah:active {
+      background:rgba(229,184,92,.15);
+    }
+
+    .yaqeen-player-title {
+      direction:rtl;
+      text-align:center;
+      color:#e8c477;
+      font-size:15px;
+      padding:10px;
+      margin-top:12px;
+    }
+
+    @media(max-width:360px) {
+      .yaqeen-surah-title {font-size:17px;}
+      .yaqeen-quran-btn {font-size:12px;padding:10px 5px;}
+    }
+  `;
+
+  document.head.appendChild(style);
+
+  // ==========================================
+  // التخزين المحلي
+  // ==========================================
 
   let dbPromise = null;
   let reciters = [];
   let currentAudioUrl = null;
   let currentSession = 0;
-  let currentSurah = 0;
   let currentSurahName = "";
-
-  const surahs = surahNames.map((name, index) => ({
-    number: index + 1,
-    name
-  }));
+  let currentPlayingNumber = null;
+  let activeListenButton = null;
 
   function setStatus(message) {
     status.textContent = message;
@@ -126,9 +285,7 @@
 
     if (readers[value]) return value;
 
-    const option =
-      readerSelect.options[readerSelect.selectedIndex];
-
+    const option = readerSelect.options[readerSelect.selectedIndex];
     const label = normalize(option ? option.textContent : value);
 
     for (const key of Object.keys(readers)) {
@@ -171,8 +328,16 @@
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+
+      request.onerror = () => {
+        dbPromise = null;
+        reject(request.error);
+      };
     });
 
     return dbPromise;
@@ -197,18 +362,18 @@
       const tx = db.transaction(store, "readwrite");
       tx.objectStore(store).put(value);
 
-      tx.oncomplete = resolve;
+      tx.oncomplete = () => resolve(true);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
   }
 
-  async function dbAllKeys(store) {
+  async function dbAll(store) {
     const db = await openDB();
 
     return new Promise((resolve, reject) => {
       const request = db.transaction(store, "readonly")
-        .objectStore(store).getAllKeys();
+        .objectStore(store).getAll();
 
       request.onsuccess = () => resolve(request.result || []);
       request.onerror = () => reject(request.error);
@@ -233,24 +398,37 @@
       URL.revokeObjectURL(currentAudioUrl);
       currentAudioUrl = null;
     }
+
+    currentPlayingNumber = null;
+
+    if (activeListenButton) {
+      activeListenButton.textContent = "▶ استماع";
+      activeListenButton = null;
+    }
   }
 
-  function createButton(label, callback) {
+  function createButton(label, callback, className) {
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "yaqeen-quran-btn " + (className || "");
     button.textContent = label;
-    button.style.cssText =
-      "margin:5px;padding:9px 12px;border-radius:9px;cursor:pointer;";
-
     button.addEventListener("click", callback);
     return button;
   }
 
-  async function loadReciters() {
-    const cached = await dbGet(META_STORE, "reciters");
+  // ==========================================
+  // القراء
+  // ==========================================
 
-    if (cached && Array.isArray(cached.value)) {
-      reciters = cached.value;
+  async function loadReciters() {
+    try {
+      const cached = await dbGet(META_STORE, "reciters");
+
+      if (cached && Array.isArray(cached.value)) {
+        reciters = cached.value;
+      }
+    } catch (error) {
+      console.warn("تعذر قراءة القراء المحفوظين", error);
     }
 
     if (!navigator.onLine) return reciters.length > 0;
@@ -270,26 +448,25 @@
           value: reciters
         });
       }
-
-      return reciters.length > 0;
     } catch (error) {
-      console.warn("Quran reciters:", error);
-      return reciters.length > 0;
+      console.warn(error);
     }
+
+    return reciters.length > 0;
   }
 
   function findReader() {
-    const key = selectedReaderKey();
-    const aliases = readers[key] || [];
+    const aliases = readers[selectedReaderKey()] || [];
 
     return reciters.find(reciter => {
       const name = normalize(reciter.name);
 
       return aliases.some(alias => {
-        const normalized = normalize(alias);
-        return name === normalized ||
-          (normalized.length >= 6 && name.includes(normalized)) ||
-          (name.length >= 6 && normalized.includes(name));
+        const candidate = normalize(alias);
+
+        return name === candidate ||
+          (candidate.length >= 6 && name.includes(candidate)) ||
+          (name.length >= 6 && candidate.includes(name));
       });
     }) || null;
   }
@@ -310,14 +487,12 @@
       return mossadSurahs[number];
     }
 
-    if (!reciters.length) {
-      await loadReciters();
-    }
+    if (!reciters.length) await loadReciters();
 
     const reciter = findReader();
 
     if (!reciter) {
-      throw new Error("تعذر العثور على القارئ. اتصل بالإنترنت وحاول مجدداً.");
+      throw new Error("لم يتم العثور على القارئ. اتصل بالإنترنت وحاول مجدداً.");
     }
 
     const moshaf = (reciter.moshaf || []).find(item =>
@@ -335,6 +510,31 @@
     return server + String(number).padStart(3, "0") + ".mp3";
   }
 
+  // ==========================================
+  // نص القرآن
+  // ==========================================
+
+  async function fetchSurahText(number) {
+    const response = await fetch(TEXT_API + "/" + number + ".json");
+
+    if (!response.ok) {
+      throw new Error("تعذر تنزيل سورة " + surahNames[number - 1]);
+    }
+
+    const data = await response.json();
+
+    if (!data || !Array.isArray(data.verses) || !data.verses.length) {
+      throw new Error("نص السورة غير مكتمل");
+    }
+
+    return {
+      id: textId(number),
+      number,
+      verses: data.verses,
+      notice: "النص العثماني"
+    };
+  }
+
   async function getSurahText(number) {
     const cached = await dbGet(TEXT_STORE, textId(number));
 
@@ -343,29 +543,16 @@
     }
 
     if (!navigator.onLine) {
-      throw new Error("نص السورة غير محفوظ. اتصل بالإنترنت لتنزيله أولاً.");
+      throw new Error("السورة غير محفوظة. اتصل بالإنترنت ونزّل النص أولاً.");
     }
 
-    const response = await fetch(TEXT_API + "/" + number + ".json");
+    const record = await fetchSurahText(number);
+    await dbPut(TEXT_STORE, record);
 
-    if (!response.ok) throw new Error("تعذر تحميل نص السورة");
-
-    const data = await response.json();
-
-    if (!Array.isArray(data.verses) || !data.verses.length) {
-      throw new Error("بيانات السورة غير مكتملة");
-    }
-
-    await dbPut(TEXT_STORE, {
-      id: textId(number),
-      number,
-      verses: data.verses,
-      notice: data.notice || ""
-    });
-
-    return data;
+    return record;
   }
-    async function saveLastPosition(surah, ayah) {
+
+  async function saveLastPosition(surah, ayah) {
     await dbPut(META_STORE, {
       id: "last-position",
       surah,
@@ -374,65 +561,123 @@
     });
   }
 
- async function downloadSurahAudio(number) {
-  if (!navigator.onLine) {
-    throw new Error("اتصل بالإنترنت لتنزيل التلاوة أولاً");
+  function addSourceNotice(data) {
+    const notice = document.createElement("div");
+    notice.className = "yaqeen-source-note";
+    notice.textContent =
+      "النص العثماني للقرآن الكريم — النص المحفوظ متاح للقراءة دون إنترنت.";
+    reader.appendChild(notice);
   }
 
-  const key = selectedReaderKey();
-  const id = audioId(key, number);
+  async function downloadAllTexts() {
+    if (!navigator.onLine) {
+      setStatus("اتصل بالإنترنت لتنزيل نص القرآن أول مرة");
+      return;
+    }
 
-  const saved = await dbGet(AUDIO_STORE, id);
+    const button = document.getElementById("quran-download-texts");
 
-  if (saved && saved.blob && saved.blob.size > 0) {
-    setStatus("التلاوة محفوظة بالفعل على الجهاز");
-    return;
+    if (button) button.disabled = true;
+
+    try {
+      const existing = await dbAll(TEXT_STORE);
+      const existingIds = new Set(existing.map(item => item && item.id));
+
+      let count = 0;
+
+      for (let number = 1; number <= 114; number++) {
+        if (!existingIds.has(textId(number))) {
+          const record = await fetchSurahText(number);
+          await dbPut(TEXT_STORE, record);
+        }
+
+        count++;
+        setStatus("جاري حفظ القرآن: " + count + " من 114 سورة");
+      }
+
+      setStatus("تم حفظ نص القرآن كاملاً: 114 سورة");
+      await renderSurahs();
+
+    } catch (error) {
+      setStatus(
+        (error.message || "تعذر التنزيل") +
+        " — أعد المحاولة لاستكمال التنزيل"
+      );
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
-  const url = await getAudioUrl(number);
+  // ==========================================
+  // تنزيل الصوت والتحقق من الحفظ
+  // ==========================================
 
-  setStatus("جاري تنزيل سورة " + surahNames[number - 1]);
+  async function downloadSurahAudio(number) {
+    if (!navigator.onLine) {
+      throw new Error("اتصل بالإنترنت لتنزيل الصوت أولاً");
+    }
 
-  let response;
+    const key = selectedReaderKey();
+    const id = audioId(key, number);
 
-  try {
-    response = await fetch(url);
-  } catch (error) {
-    throw new Error(
-      "الخادم منع تنزيل الصوت داخل التطبيق بسبب CORS. " +
-      "يمكنك الاستماع أونلاين، لكن لم يتم حفظ الملف دون إنترنت."
-    );
+    const saved = await dbGet(AUDIO_STORE, id);
+
+    if (saved && saved.blob && saved.blob.size > 0) {
+      setStatus("التلاوة محفوظة بالفعل لهذا القارئ");
+      return;
+    }
+
+    const url = await getAudioUrl(number);
+
+    setStatus("جاري تنزيل سورة " + surahNames[number - 1]);
+
+    let response;
+
+    try {
+      response = await fetch(url);
+    } catch (error) {
+      throw new Error(
+        "تعذر تنزيل الصوت من الخادم. قد يمنع الخادم التنزيل داخل التطبيق."
+      );
+    }
+
+    if (!response.ok) {
+      throw new Error("تعذر تنزيل الصوت من الخادم");
+    }
+
+    const blob = await response.blob();
+
+    if (!blob || !blob.size) {
+      throw new Error("ملف الصوت فارغ ولم يتم حفظه");
+    }
+
+    await dbPut(AUDIO_STORE, {
+      id,
+      readerKey: key,
+      surah: number,
+      blob,
+      size: blob.size,
+      savedAt: Date.now()
+    });
+
+    const verify = await dbGet(AUDIO_STORE, id);
+
+    if (!verify || !verify.blob || verify.blob.size !== blob.size) {
+      throw new Error("لم يتم التأكد من حفظ ملف الصوت على الجهاز");
+    }
+
+    setStatus("تم تنزيل وحفظ التلاوة بنجاح على الجهاز");
+    await renderSurahs();
   }
 
-  if (!response.ok) {
-    throw new Error("تعذر تنزيل الصوت من الخادم");
-  }
+  // ==========================================
+  // القراءة
+  // ==========================================
 
-  const blob = await response.blob();
-
-  if (!blob.size) {
-    throw new Error("ملف الصوت فارغ");
-  }
-
-  await dbPut(AUDIO_STORE, {
-    id,
-    readerKey: key,
-    surah: number,
-    blob,
-    size: blob.size,
-    savedAt: Date.now()
-  });
-
-  setStatus("تم تنزيل التلاوة وحفظها على الجهاز");
-
-  await renderSurahs();
-}
   async function readSurah(number, verseToRestore) {
     stopAudio();
 
     const session = currentSession;
-
-    currentSurah = number;
     currentSurahName = surahNames[number - 1];
 
     reader.innerHTML = "";
@@ -445,27 +690,34 @@
       if (session !== currentSession) return;
 
       const heading = document.createElement("h2");
-      heading.textContent = currentSurahName;
+      heading.textContent = "سورة " + currentSurahName;
+
       heading.style.cssText =
-        "text-align:center;color:var(--gold);";
+        "text-align:center;color:#e5bd69;margin:5px 0 20px;font-size:25px;";
 
       reader.appendChild(heading);
 
       const container = document.createElement("div");
+
       container.style.cssText =
-        "direction:rtl;text-align:justify;line-height:2.6;font-size:23px;";
+        "direction:rtl;text-align:justify;line-height:2.65;font-size:23px;";
 
       data.verses.forEach((ayah, index) => {
         const span = document.createElement("span");
+        const ayahNumber = Number(ayah.id) || index + 1;
 
         span.id = "quran-ayah-" + number + "-" + (index + 1);
-        span.textContent = ayah.text + " ﴿" + (ayah.id || index + 1) + "﴾ ";
-        span.style.cursor = "pointer";
+        span.className = "yaqeen-ayah";
+
+        span.textContent =
+          (ayah.text || "") + " ﴿" + ayahNumber + "﴾ ";
+
         span.title = "اضغط لحفظ موضع القراءة";
 
         span.addEventListener("click", async () => {
           try {
             await saveLastPosition(number, index + 1);
+
             setStatus(
               "تم حفظ موضع القراءة: " +
               currentSurahName + " - الآية " + (index + 1)
@@ -492,26 +744,20 @@
 
       setStatus(
         "تم فتح سورة " + currentSurahName +
-        (navigator.onLine ? "" : " - دون إنترنت")
+        (navigator.onLine ? "" : " — دون إنترنت")
       );
 
-      if (ayahNumber > 1) {
-        const target = document.getElementById(
-          "quran-ayah-" + number + "-" + ayahNumber
-        );
+      const target = document.getElementById(
+        "quran-ayah-" + number + "-" + ayahNumber
+      );
 
-        if (target) {
-          target.scrollIntoView({
-            behavior: "smooth",
-            block: "center"
-          });
-        }
-      } else {
-        reader.scrollIntoView({
+      if (target) {
+        target.scrollIntoView({
           behavior: "smooth",
-          block: "start"
+          block: "center"
         });
       }
+
     } catch (error) {
       if (session !== currentSession) return;
 
@@ -525,118 +771,50 @@
       const last = await dbGet(META_STORE, "last-position");
 
       if (!last || !last.surah) {
-        setStatus("لا يوجد موضع قراءة محفوظ حتى الآن");
+        setStatus("لا يوجد موضع قراءة محفوظ");
         return;
       }
 
       await readSurah(last.surah, last.ayah || 1);
+
     } catch (error) {
       setStatus("تعذر استعادة آخر موضع قراءة");
     }
   }
 
-  async function downloadAllTexts() {
-    if (!navigator.onLine) {
-      setStatus("اتصل بالإنترنت لتنزيل القرآن أول مرة");
-      return;
-    }
+  // ==========================================
+  // الاستماع - تشغيل وإيقاف مؤقت
+  // ==========================================
 
-    const button = document.getElementById("quran-download-texts");
-    if (button) button.disabled = true;
-
-    try {
-      for (let number = 1; number <= 114; number++) {
-        const cached = await dbGet(TEXT_STORE, textId(number));
-
-        if (!cached) {
-          const response = await fetch(TEXT_API + "/" + number + ".json");
-
-          if (!response.ok) {
-            throw new Error("تعذر تنزيل سورة " + surahNames[number - 1]);
-          }
-
-          const data = await response.json();
-
-          if (!Array.isArray(data.verses) || !data.verses.length) {
-            throw new Error("بيانات السورة غير مكتملة");
-          }
-
-          await dbPut(TEXT_STORE, {
-            id: textId(number),
-            number,
-            verses: data.verses,
-            notice: data.notice || ""
-          });
+  async function playSurah(number, button) {
+    if (
+      currentPlayingNumber === number &&
+      audio.getAttribute("src")
+    ) {
+      if (audio.paused) {
+        try {
+          await audio.play();
+          button.textContent = "Ⅱ إيقاف مؤقت";
+          setStatus("استكمال الاستماع لسورة " + currentSurahName);
+        } catch (error) {
+          setStatus("تعذر استكمال تشغيل التلاوة");
         }
-
-        setStatus(
-          "حفظ نص القرآن: " + number + " من 114 سورة"
-        );
+      } else {
+        audio.pause();
+        button.textContent = "▶ استكمال";
+        setStatus("تم إيقاف التلاوة مؤقتاً");
       }
 
-      setStatus("تم حفظ نص القرآن الكريم كاملاً على الجهاز");
-      await renderSurahs();
-    } catch (error) {
-      setStatus(
-        (error.message || "تعذر تنزيل النصوص") +
-        " — يمكنك إعادة المحاولة لاستكمال التنزيل"
-      );
-    } finally {
-      if (button) button.disabled = false;
-    }
-  }
-
-  async function downloadSurahAudio(number) {
-    if (!navigator.onLine) {
-      throw new Error("اتصل بالإنترنت لتنزيل التلاوة أول مرة");
-    }
-
-    const key = selectedReaderKey();
-    const id = audioId(key, number);
-
-    const saved = await dbGet(AUDIO_STORE, id);
-
-    if (saved && saved.blob) {
-      setStatus("التلاوة محفوظة بالفعل على الجهاز");
       return;
     }
 
-    const url = await getAudioUrl(number);
-
-    setStatus("جاري تنزيل سورة " + surahNames[number - 1]);
-
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error("تعذر تنزيل الصوت من الخادم");
-    }
-
-    const blob = await response.blob();
-
-    if (!blob.size) {
-      throw new Error("ملف الصوت فارغ");
-    }
-
-    await dbPut(AUDIO_STORE, {
-      id,
-      readerKey: key,
-      surah: number,
-      blob,
-      size: blob.size,
-      savedAt: Date.now()
-    });
-
-    setStatus("تم تنزيل وحفظ التلاوة على الجهاز");
-    await renderSurahs();
-  }
-
-  async function playSurah(number) {
     stopAudio();
 
     const session = currentSession;
 
-    currentSurah = number;
     currentSurahName = surahNames[number - 1];
+    currentPlayingNumber = number;
+    activeListenButton = button;
 
     try {
       const key = selectedReaderKey();
@@ -648,20 +826,24 @@
 
       if (session !== currentSession) return;
 
-      if (saved && saved.blob) {
+      if (saved && saved.blob && saved.blob.size > 0) {
         currentAudioUrl = URL.createObjectURL(saved.blob);
         audio.src = currentAudioUrl;
 
         setStatus("تشغيل التلاوة المحفوظة دون إنترنت");
+
       } else {
         if (!navigator.onLine) {
-          throw new Error("التلاوة غير محفوظة. نزّلها أولاً أثناء الاتصال.");
+          throw new Error(
+            "التلاوة غير محفوظة لهذا القارئ. نزّلها أولاً أثناء الاتصال."
+          );
         }
 
-        audio.src = await getAudioUrl(number);
+        const url = await getAudioUrl(number);
 
         if (session !== currentSession) return;
 
+        audio.src = url;
         setStatus("جاري تشغيل سورة " + currentSurahName);
       }
 
@@ -670,23 +852,33 @@
 
       if (session !== currentSession) {
         audio.pause();
+        return;
       }
+
+      button.textContent = "Ⅱ إيقاف مؤقت";
+
     } catch (error) {
       if (session === currentSession) {
+        currentPlayingNumber = null;
+        activeListenButton = null;
+        button.textContent = "▶ استماع";
         setStatus(error.message || "تعذر تشغيل التلاوة");
       }
     }
   }
 
+  // ==========================================
+  // عرض السور والأزرار
+  // ==========================================
+
   async function renderSurahs() {
     surahList.innerHTML = "";
 
     const toolbar = document.createElement("div");
-    toolbar.style.cssText =
-      "display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;";
+    toolbar.className = "yaqeen-quran-toolbar";
 
     const downloadTexts = createButton(
-      "⬇️ تنزيل نص القرآن كاملاً",
+      "⬇ تنزيل نص القرآن كاملاً",
       downloadAllTexts
     );
 
@@ -695,84 +887,107 @@
     toolbar.appendChild(downloadTexts);
 
     toolbar.appendChild(
-      createButton("↩️ متابعة آخر قراءة", resumeLastPosition)
+      createButton("↩ متابعة آخر قراءة", resumeLastPosition)
     );
 
     surahList.appendChild(toolbar);
 
     const key = selectedReaderKey();
 
+    const [audioRecords, textRecords] = await Promise.all([
+      dbAll(AUDIO_STORE),
+      dbAll(TEXT_STORE)
+    ]);
+
     const savedAudio = new Set(
-      (await dbAllKeys(AUDIO_STORE)).map(String)
+      audioRecords
+        .filter(item =>
+          item &&
+          item.readerKey === key &&
+          item.blob &&
+          item.blob.size > 0
+        )
+        .map(item => item.id)
     );
 
     const savedTexts = new Set(
-      (await dbAllKeys(TEXT_STORE)).map(String)
+      textRecords
+        .filter(item =>
+          item &&
+          Array.isArray(item.verses) &&
+          item.verses.length
+        )
+        .map(item => item.id)
     );
 
     const info = document.createElement("p");
-
+    info.className = "yaqeen-quran-info";
     info.textContent =
-      "النصوص المحفوظة: " + savedTexts.size +
-      " / 114 سورة";
-
-    info.style.cssText =
-      "text-align:center;color:var(--gold);padding:10px;";
+      "النصوص المحفوظة: " + savedTexts.size + " / 114 سورة";
 
     surahList.appendChild(info);
 
     const available = isMossad()
-      ? surahs.filter(s => mossadSurahs[s.number])
-      : surahs;
+      ? surahNames
+          .map((name, index) => ({ number: index + 1, name }))
+          .filter(item => mossadSurahs[item.number])
+      : surahNames.map((name, index) => ({
+          number: index + 1,
+          name
+        }));
 
     if (isMossad()) {
       const message = document.createElement("p");
+      message.className = "yaqeen-quran-info";
       message.textContent =
         "التلاوات المتاحة لعبدالرحمن مسعد: 7 سور";
-      message.style.textAlign = "center";
       surahList.appendChild(message);
     }
 
     available.forEach(surah => {
       const card = document.createElement("div");
-
-      card.style.cssText =
-        "padding:12px;margin:8px 0;border:1px solid rgba(190,165,95,.35);border-radius:12px;";
+      card.className = "yaqeen-surah-card";
 
       const heading = document.createElement("h3");
+      heading.className = "yaqeen-surah-title";
       heading.textContent =
         surah.number + ". سورة " + surah.name;
 
       const actions = document.createElement("div");
-      actions.style.cssText =
-        "display:flex;flex-wrap:wrap;gap:5px;";
+      actions.className = "yaqeen-surah-actions";
 
-      actions.appendChild(
-        createButton("📖 قراءة", () => readSurah(surah.number, 1))
+      const readButton = createButton(
+        "📖 قراءة السورة",
+        () => readSurah(surah.number, 1),
+        "yaqeen-read-btn"
       );
 
-      actions.appendChild(
-        createButton("🎧 استماع", () => playSurah(surah.number))
+      const listenButton = createButton(
+        "▶ استماع",
+        () => playSurah(surah.number, listenButton),
+        "yaqeen-listen-btn"
       );
+
+      actions.appendChild(readButton);
+      actions.appendChild(listenButton);
 
       const id = audioId(key, surah.number);
       const isSaved = savedAudio.has(id);
 
       const download = createButton(
-        isSaved ? "✓ محفوظة على الجهاز" : "⬇️ تنزيل الصوت",
+        isSaved ? "✓ التلاوة محفوظة" : "⬇ تنزيل التلاوة",
         async () => {
           download.disabled = true;
 
           try {
             await downloadSurahAudio(surah.number);
           } catch (error) {
-            setStatus(
-              error.message || "تعذر تنزيل التلاوة"
-            );
+            setStatus(error.message || "تعذر تنزيل الصوت");
           } finally {
             download.disabled = false;
           }
-        }
+        },
+        "yaqeen-download-btn"
       );
 
       download.disabled = isSaved;
@@ -786,12 +1001,35 @@
     });
   }
 
+  // ==========================================
+  // أحداث مشغل الصوت
+  // ==========================================
+
   audio.addEventListener("ended", () => {
     setStatus("انتهى الاستماع لسورة " + currentSurahName);
+
+    if (activeListenButton) {
+      activeListenButton.textContent = "▶ استماع";
+    }
+
+    currentPlayingNumber = null;
+    activeListenButton = null;
+  });
+
+  audio.addEventListener("pause", () => {
+    if (activeListenButton && currentPlayingNumber !== null) {
+      activeListenButton.textContent = "▶ استكمال";
+    }
+  });
+
+  audio.addEventListener("play", () => {
+    if (activeListenButton) {
+      activeListenButton.textContent = "Ⅱ إيقاف مؤقت";
+    }
   });
 
   audio.addEventListener("error", () => {
-    if (audio.src) {
+    if (audio.getAttribute("src")) {
       setStatus("تعذر تشغيل الصوت. تحقق من الاتصال أو جرّب قارئاً آخر.");
     }
   });
@@ -801,7 +1039,7 @@
     reader.innerHTML = "";
 
     renderSurahs().catch(error => {
-      setStatus(error.message);
+      setStatus(error.message || "تعذر تحديث قائمة السور");
     });
   });
 
@@ -819,6 +1057,10 @@
     }
   });
 
+  // ==========================================
+  // بدء التشغيل
+  // ==========================================
+
   async function init() {
     try {
       setStatus("جاري تجهيز مكتبة القرآن الكريم...");
@@ -832,9 +1074,14 @@
           ? "اختر سورة للقراءة أو الاستماع أو التنزيل"
           : "وضع عدم الاتصال: المحتوى المحفوظ متاح"
       );
+
     } catch (error) {
       console.error("Quran initialization:", error);
-      setStatus("تعذر تشغيل مكتبة القرآن. حاول إعادة فتح التطبيق.");
+
+      setStatus(
+        "تعذر تشغيل مكتبة القرآن: " +
+        (error.message || "خطأ غير معروف")
+      );
     }
   }
 
