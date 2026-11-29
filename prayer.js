@@ -843,17 +843,23 @@
       next.date.getTime() - now.getTime()
     );
 
-    const hours = Math.floor(remaining / 3600000);
+  const hours = Math.floor(remaining / 3600000);
 
-    const minutes = Math.floor(
-      (remaining % 3600000) / 60000
-    );
+const minutes = Math.floor(
+  (remaining % 3600000) / 60000
+);
 
-    const countdownText =
-      `${hours} ساعة و ${minutes} دقيقة`;
+const seconds = Math.floor(
+  (remaining % 60000) / 1000
+);
 
-    setText("countdown", countdownText);
-    setText("next-prayer-countdown", countdownText);
+const countdownText =
+  `${String(hours).padStart(2, "0")}:` +
+  `${String(minutes).padStart(2, "0")}:` +
+  `${String(seconds).padStart(2, "0")}`;
+
+setText("countdown", countdownText);
+setText("next-prayer-countdown", countdownText);
   }
 
   // ==========================================
