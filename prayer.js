@@ -1,12 +1,14 @@
-
 (function () {
   "use strict";
 
   // ==========================================
-  // تطبيق يقين - نظام الصلاة والأذان
+  // يَقِين - الصلاة والأذان
+  // المواقيت: حساب محلي احتياطي + تحديث من AlAdhan
   // ==========================================
 
   const METHOD = 5;
+  const FAJR_ANGLE = 19.5;
+  const ISHA_ANGLE = 17.5;
 
   const CACHE_KEY = "yaqeen_prayer_times_v3";
   const SETTINGS_KEY = "yaqeen_prayer_settings_v1";
@@ -30,14 +32,8 @@
   ];
 
   const ADHANS = {
-    rifaat: {
-      name: "الشيخ محمد رفعت",
-      file: "محمد رفعت.mp4"
-    },
-    naqshbandi: {
-      name: "الشيخ النقشبندي",
-      file: "اذان.mp4"
-    }
+    rifaat: { name: "الشيخ محمد رفعت", file: "محمد رفعت.mp4" },
+    naqshbandi: { name: "الشيخ النقشبندي", file: "اذان.mp4" }
   };
 
   const DUA_FILE = "الشعراوي.mp4";
@@ -50,13 +46,16 @@
   let lastCheckedMinute = "";
   let lastDate = todayKey();
 
+  let nativeScheduleRunning = false;
+  let nativeScheduleQueued = false;
+  let lastNativeScheduleSignature = "";
+
   // ==========================================
-  // أدوات مساعدة
+  // أدوات عامة
   // ==========================================
 
   function clampNumber(value, min, max, fallback) {
     const number = Number(value);
-
     return Number.isFinite(number)
       ? Math.max(min, Math.min(max, number))
       : fallback;
@@ -64,11 +63,18 @@
 
   function todayKey() {
     const d = new Date();
-
     return [
       d.getFullYear(),
       String(d.getMonth() + 1).padStart(2, "0"),
       String(d.getDate()).padStart(2, "0")
+    ].join("-");
+  }
+
+  function dateKey(date) {
+    return [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0")
     ].join("-");
   }
 
@@ -92,7 +98,6 @@
 
     const date = new Date();
     date.setHours(hour, minute, 0, 0);
-
     return date;
   }
 
@@ -119,19 +124,247 @@
 
   function setText(id, value) {
     const element = document.getElementById(id);
+    if (element) element.textContent = value;
+  }
 
-    if (element) {
-      element.textContent = value;
-    }
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
+  function normalizeMinutes(value) {
+    let n = Math.round(value);
+    n = ((n % 1440) + 1440) % 1440;
+
+    return pad2(Math.floor(n / 60)) + ":" + pad2(n % 60);
   }
 
   // ==========================================
+  // حساب المواقيت محليًا
+  // ==========================================
+
+  function radians(degrees) {
+    return degrees * Math.PI / 180;
+  }
+
+  function degrees(value) {
+    return value * 180 / Math.PI;
+  }
+
+  function normalizeDegrees(value) {
+    return ((value % 360) + 360) % 360;
+  }
+
+  function normalizeHours(value) {
+    return ((value % 24) + 24) % 24;
+  }
+
+  function julianDay(year, month, day) {
+    let y = year;
+    let m = month;
+
+    if (m <= 2) {
+      y -= 1;
+      m += 12;
+    }
+
+    const a = Math.floor(y / 100);
+    const b = 2 - a + Math.floor(a / 4);
+
+    return Math.floor(365.25 * (y + 4716)) +
+      Math.floor(30.6001 * (m + 1)) +
+      day + b - 1524.5;
+  }
+
+  function solarPosition(jd) {
+    const d = jd - 2451545.0;
+
+    const g = radians(
+      normalizeDegrees(357.529 + 0.98560028 * d)
+    );
+
+    const q = normalizeDegrees(
+      280.459 + 0.98564736 * d
+    );
+
+    const longitude = radians(
+      normalizeDegrees(
+        q +
+        1.915 * Math.sin(g) +
+        0.020 * Math.sin(2 * g)
+      )
+    );
+
+    const obliquity = radians(
+      23.439 - 0.00000036 * d
+    );
+
+    const rightAscension = normalizeHours(
+      degrees(
+        Math.atan2(
+          Math.cos(obliquity) * Math.sin(longitude),
+          Math.cos(longitude)
+        )
+      ) / 15
+    );
+
+    const declination = Math.asin(
+      Math.sin(obliquity) * Math.sin(longitude)
+    );
+
+    const equation = normalizeHours(
+      q / 15 - rightAscension
+    );
+
+    const eqTime = equation > 12
+      ? equation - 24
+      : equation;
+
+    return {
+      declination,
+      equation: eqTime
+    };
+  }
+
+  function hourAngle(latitude, declination, altitude) {
+    const lat = radians(latitude);
+
+    const numerator =
+      Math.sin(radians(altitude)) -
+      Math.sin(lat) * Math.sin(declination);
+
+    const denominator =
+      Math.cos(lat) * Math.cos(declination);
+
+    const value = numerator / denominator;
+
+    if (
+      !Number.isFinite(value) ||
+      value < -1 ||
+      value > 1
+    ) {
+      return null;
+    }
+
+    return degrees(Math.acos(value)) / 15;
+  }
+
+  function calculatePrayerTimesForDate(date) {
+    const latitude = Number(locationData.latitude);
+    const longitude = Number(locationData.longitude);
+
+    if (
+      !Number.isFinite(latitude) ||
+      !Number.isFinite(longitude) ||
+      Math.abs(latitude) > 90 ||
+      Math.abs(longitude) > 180
+    ) {
+      throw new Error("إحداثيات الموقع غير صحيحة");
+    }
+
+    const jd = julianDay(
+      date.getFullYear(),
+      date.getMonth() + 1,
+      date.getDate()
+    );
+
+    const sun = solarPosition(jd);
+    const timezone = -date.getTimezoneOffset() / 60;
+
+    const solarNoon =
+      12 + timezone - longitude / 15 - sun.equation;
+
+    const sunriseAngle = hourAngle(
+      latitude,
+      sun.declination,
+      -0.833
+    );
+
+    const fajrAngle = hourAngle(
+      latitude,
+      sun.declination,
+      -FAJR_ANGLE
+    );
+
+    const ishaAngle = hourAngle(
+      latitude,
+      sun.declination,
+      -ISHA_ANGLE
+    );
+
+    const nightLength =
+      sunriseAngle === null ? 12 : 2 * sunriseAngle;
+
+    const fajrPortion =
+      nightLength * (FAJR_ANGLE / 60);
+
+    const ishaPortion =
+      nightLength * (ISHA_ANGLE / 60);
+
+    const fajrHours = fajrAngle === null
+      ? solarNoon - (fajrPortion / 2)
+      : solarNoon - fajrAngle;
+
+    const sunriseHours = sunriseAngle === null
+      ? solarNoon - 6
+      : solarNoon - sunriseAngle;
+
+    const sunsetHours = sunriseAngle === null
+      ? solarNoon + 6
+      : solarNoon + sunriseAngle;
+
+    const asrFactor = 1;
+
+    const asrAltitude = degrees(
+      Math.atan(
+        1 / (
+          asrFactor +
+          Math.tan(
+            Math.abs(
+              radians(latitude) - sun.declination
+            )
+          )
+        )
+      )
+    );
+
+    const asrAngle = hourAngle(
+      latitude,
+      sun.declination,
+      asrAltitude
+    );
+
+    const asrHours = asrAngle === null
+      ? solarNoon + 3
+      : solarNoon + asrAngle;
+
+    const ishaHours = ishaAngle === null
+      ? sunsetHours + ishaPortion
+      : solarNoon + ishaAngle;
+
+    return {
+      Fajr: normalizeMinutes(fajrHours * 60),
+      Sunrise: normalizeMinutes(sunriseHours * 60),
+      Dhuhr: normalizeMinutes((solarNoon + 2 / 60) * 60),
+      Asr: normalizeMinutes(asrHours * 60),
+      Maghrib: normalizeMinutes(sunsetHours * 60),
+      Isha: normalizeMinutes(ishaHours * 60)
+    };
+  }
+
+  function calculateTodayOffline() {
+    prayerTimes = calculatePrayerTimesForDate(new Date());
+
+    savePrayerCache(prayerTimes, new Date());
+    renderPrayerTimes();
+
+    return prayerTimes;
+  }
+    // ==========================================
   // الإعدادات
   // ==========================================
 
   function defaultSettings() {
     const result = {};
-
     PRAYERS.forEach(prayer => {
       result[prayer.id] = {
         adhanEnabled: true,
@@ -146,66 +379,34 @@
         iqamaMinutes: 15
       };
     });
-
     return result;
   }
 
   function loadSettings() {
     const defaults = defaultSettings();
-
     try {
-      const saved = JSON.parse(
-        localStorage.getItem(SETTINGS_KEY) || "null"
-      );
-
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
       if (!saved) return defaults;
 
       PRAYERS.forEach(prayer => {
-        const old = saved[prayer.id] || {};
-
         defaults[prayer.id] = {
           ...defaults[prayer.id],
-          ...old
+          ...(saved[prayer.id] || {})
         };
-
         const s = defaults[prayer.id];
 
-        if (!["auto", "manual"].includes(s.adhanMode)) {
-          s.adhanMode = "auto";
-        }
+        if (!["auto", "manual"].includes(s.adhanMode)) s.adhanMode = "auto";
+        if (!ADHANS[s.adhanVoice]) s.adhanVoice = "rifaat";
 
-        if (!ADHANS[s.adhanVoice]) {
-          s.adhanVoice = "rifaat";
-        }
+        s.adhanVolume = clampNumber(s.adhanVolume, 0, 100, 80);
+        s.duaVolume = clampNumber(s.duaVolume, 0, 100, 80);
+        s.timeOffsetMinutes = clampNumber(s.timeOffsetMinutes, -60, 60, 0);
+        s.iqamaMinutes = clampNumber(s.iqamaMinutes, 1, 180, 15);
 
-        s.adhanVolume = clampNumber(
-          s.adhanVolume, 0, 100, 80
-        );
-
-        s.duaVolume = clampNumber(
-          s.duaVolume, 0, 100, 80
-        );
-
-        s.timeOffsetMinutes = clampNumber(
-          s.timeOffsetMinutes, -60, 60, 0
-        );
-
-        s.iqamaMinutes = clampNumber(
-          s.iqamaMinutes, 1, 180, 15
-        );
-
-        [
-          "adhanEnabled",
-          "duaEnabled",
-          "alertEnabled",
-          "iqamaEnabled"
-        ].forEach(key => {
-          s[key] = s[key] !== false;
-        });
+        ["adhanEnabled", "duaEnabled", "alertEnabled", "iqamaEnabled"]
+          .forEach(key => { s[key] = s[key] !== false; });
       });
-
       return defaults;
-
     } catch (error) {
       console.error("خطأ في إعدادات الصلاة:", error);
       return defaults;
@@ -216,10 +417,7 @@
 
   function saveSettings() {
     try {
-      localStorage.setItem(
-        SETTINGS_KEY,
-        JSON.stringify(settings)
-      );
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     } catch (error) {
       console.error("تعذر حفظ الإعدادات:", error);
     }
@@ -231,35 +429,25 @@
 
   function loadLocation() {
     try {
-      const saved = JSON.parse(
-        localStorage.getItem(LOCATION_KEY) || "null"
-      );
-
-      if (
-        saved &&
-        Number.isFinite(Number(saved.latitude)) &&
-        Number.isFinite(Number(saved.longitude))
-      ) {
+      const saved = JSON.parse(localStorage.getItem(LOCATION_KEY) || "null");
+      if (saved &&
+          Number.isFinite(Number(saved.latitude)) &&
+          Number.isFinite(Number(saved.longitude))) {
         return {
           latitude: Number(saved.latitude),
           longitude: Number(saved.longitude),
           city: saved.city || "الموقع المحفوظ"
         };
       }
-
     } catch (error) {
       console.error("خطأ في قراءة الموقع:", error);
     }
-
     return { ...DEFAULT_LOCATION };
   }
 
   function saveLocation() {
     try {
-      localStorage.setItem(
-        LOCATION_KEY,
-        JSON.stringify(locationData)
-      );
+      localStorage.setItem(LOCATION_KEY, JSON.stringify(locationData));
     } catch (error) {
       console.error("تعذر حفظ الموقع:", error);
     }
@@ -271,7 +459,6 @@
         resolve(false);
         return;
       }
-
       navigator.geolocation.getCurrentPosition(
         position => {
           locationData = {
@@ -279,16 +466,11 @@
             longitude: position.coords.longitude,
             city: "موقعك الحالي"
           };
-
           saveLocation();
           resolve(true);
         },
         () => resolve(false),
-        {
-          enableHighAccuracy: false,
-          timeout: 10000,
-          maximumAge: 3600000
-        }
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 3600000 }
       );
     });
   }
@@ -299,7 +481,6 @@
 
   function createPrayerInterface() {
     const section = document.getElementById("prayer");
-
     if (!section) return;
 
     if (document.getElementById("yaqeen-prayer-settings")) {
@@ -309,66 +490,31 @@
     }
 
     section.insertAdjacentHTML("beforeend", `
-      <div id="yaqeen-prayer-settings"
-           class="yaqeen-prayer-settings">
-
+      <div id="yaqeen-prayer-settings" class="yaqeen-prayer-settings">
         <div class="prayer-settings-header">
           <h2>🕌 إعدادات الصلاة والأذان</h2>
           <p>خصص إعدادات كل صلاة بالطريقة التي تناسبك</p>
         </div>
-
         <div class="prayer-location-box">
           <h3>📍 موقع مواقيت الصلاة</h3>
           <p id="prayer-location-name"></p>
-
-          <button type="button" id="refresh-prayer-location">
-            تحديث الموقع
-          </button>
+          <button type="button" id="refresh-prayer-location">تحديث الموقع</button>
         </div>
-
         <div class="prayer-notification-box">
           <h3>🔔 إشعارات الصلاة</h3>
-
           <p>اسمح للتطبيق بإرسال تنبيهات الصلاة والإقامة.</p>
-
-          <button type="button" id="enable-prayer-notifications">
-            تفعيل إشعارات الصلاة
-          </button>
-
-          <button type="button" id="test-prayer-notification">
-            تجربة الإشعارات
-          </button>
-
-          <button type="button" id="enable-exact-prayer-alarms">
-            السماح بالتنبيه الدقيق للأذان على أندرويد
-          </button>
-
-          <p id="prayer-notification-status">
-            حالة الإشعارات غير محددة
-          </p>
+          <button type="button" id="enable-prayer-notifications">تفعيل إشعارات الصلاة</button>
+          <button type="button" id="test-prayer-notification">تجربة الإشعارات</button>
+          <button type="button" id="enable-exact-prayer-alarms">السماح بالتنبيه الدقيق للأذان على أندرويد</button>
+          <p id="prayer-notification-status">حالة الإشعارات غير محددة</p>
         </div>
-
-        <div class="prayer-cards"
-             id="prayer-settings-cards"></div>
-
+        <div class="prayer-cards" id="prayer-settings-cards"></div>
         <div class="prayer-audio-test">
-          <button type="button" id="test-prayer-dua">
-            ▶ تجربة دعاء الشيخ الشعراوي
-          </button>
-
-          <button type="button" id="stop-prayer-audio">
-            إيقاف صوت الأذان والدعاء
-          </button>
-
-          <p id="prayer-audio-status">
-            اختر صوت الأذان أو الدعاء وجربه
-          </p>
+          <button type="button" id="test-prayer-dua">▶ تجربة دعاء الشيخ الشعراوي</button>
+          <button type="button" id="stop-prayer-audio">إيقاف صوت الأذان والدعاء</button>
+          <p id="prayer-audio-status">اختر صوت الأذان أو الدعاء وجربه</p>
         </div>
-
-        <p class="prayer-save-message">
-          يتم حفظ إعداداتك تلقائيًا على جهازك.
-        </p>
-
+        <p class="prayer-save-message">يتم حفظ إعداداتك تلقائيًا على جهازك.</p>
       </div>
     `);
 
@@ -378,19 +524,14 @@
     document.getElementById("refresh-prayer-location")
       ?.addEventListener("click", async event => {
         const button = event.currentTarget;
-
         button.disabled = true;
         button.textContent = "جارٍ تحديد الموقع...";
-
         const success = await getLocation();
-
         button.disabled = false;
         button.textContent = "تحديث الموقع";
 
         if (!success) {
-          alert(
-            "تعذر تحديد موقعك. اسمح بالوصول للموقع من إعدادات الجهاز."
-          );
+          alert("تعذر تحديد موقعك. اسمح بالوصول للموقع من إعدادات الجهاز.");
           return;
         }
 
@@ -400,16 +541,12 @@
 
     document.getElementById("stop-prayer-audio")
       ?.addEventListener("click", stopAudio);
-
     document.getElementById("test-prayer-dua")
       ?.addEventListener("click", () => playDua("Fajr", true));
-
     document.getElementById("enable-prayer-notifications")
       ?.addEventListener("click", requestNotifications);
-
     document.getElementById("test-prayer-notification")
       ?.addEventListener("click", testNotification);
-
     document.getElementById("enable-exact-prayer-alarms")
       ?.addEventListener("click", requestNativeExactAlarmPermission);
 
@@ -424,7 +561,7 @@
   }
 
   // ==========================================
-  // ربط مفاتيح الإعدادات القديمة
+  // ربط الإعدادات القديمة
   // ==========================================
 
   function connectLegacyPrayerSettings() {
@@ -432,15 +569,9 @@
     const iqamaToggle = document.getElementById("iqama-enabled");
 
     if (adhanToggle) {
-      adhanToggle.checked = PRAYERS.every(
-        prayer => settings[prayer.id].adhanEnabled
-      );
-
+      adhanToggle.checked = PRAYERS.every(p => settings[p.id].adhanEnabled);
       adhanToggle.onchange = () => {
-        PRAYERS.forEach(prayer => {
-          settings[prayer.id].adhanEnabled = adhanToggle.checked;
-        });
-
+        PRAYERS.forEach(p => { settings[p.id].adhanEnabled = adhanToggle.checked; });
         saveSettings();
         renderPrayerCards();
         lastNativeScheduleSignature = "";
@@ -449,15 +580,9 @@
     }
 
     if (iqamaToggle) {
-      iqamaToggle.checked = PRAYERS.every(
-        prayer => settings[prayer.id].iqamaEnabled
-      );
-
+      iqamaToggle.checked = PRAYERS.every(p => settings[p.id].iqamaEnabled);
       iqamaToggle.onchange = () => {
-        PRAYERS.forEach(prayer => {
-          settings[prayer.id].iqamaEnabled = iqamaToggle.checked;
-        });
-
+        PRAYERS.forEach(p => { settings[p.id].iqamaEnabled = iqamaToggle.checked; });
         saveSettings();
         renderPrayerCards();
       };
@@ -465,137 +590,63 @@
   }
 
   // ==========================================
-  // بطاقات إعدادات الصلوات
+  // بطاقات الإعدادات
   // ==========================================
 
   function renderPrayerCards() {
-    const container = document.getElementById(
-      "prayer-settings-cards"
-    );
-
+    const container = document.getElementById("prayer-settings-cards");
     if (!container) return;
 
     container.innerHTML = PRAYERS.map(prayer => {
       const s = settings[prayer.id];
-
       return `
-        <div class="prayer-setting-card"
-             data-prayer="${prayer.id}">
-
+        <div class="prayer-setting-card" data-prayer="${prayer.id}">
           <h3>🕌 صلاة ${prayer.name}</h3>
-
-          <label>
-            <input type="checkbox"
-                   data-setting="adhanEnabled"
-                   ${s.adhanEnabled ? "checked" : ""}>
-            تشغيل الأذان
-          </label>
-
-          <label>
-            طريقة الأذان
+          <label><input type="checkbox" data-setting="adhanEnabled" ${s.adhanEnabled ? "checked" : ""}> تشغيل الأذان</label>
+          <label>طريقة الأذان
             <select data-setting="adhanMode">
-              <option value="auto"
-                ${s.adhanMode === "auto" ? "selected" : ""}>
-                تلقائي
-              </option>
-              <option value="manual"
-                ${s.adhanMode === "manual" ? "selected" : ""}>
-                يدوي
-              </option>
+              <option value="auto" ${s.adhanMode === "auto" ? "selected" : ""}>تلقائي</option>
+              <option value="manual" ${s.adhanMode === "manual" ? "selected" : ""}>يدوي</option>
             </select>
           </label>
-
-          <label>
-            صوت الأذان
+          <label>صوت الأذان
             <select data-setting="adhanVoice">
-              <option value="rifaat"
-                ${s.adhanVoice === "rifaat" ? "selected" : ""}>
-                الشيخ محمد رفعت
-              </option>
-              <option value="naqshbandi"
-                ${s.adhanVoice === "naqshbandi" ? "selected" : ""}>
-                الشيخ النقشبندي
-              </option>
+              <option value="rifaat" ${s.adhanVoice === "rifaat" ? "selected" : ""}>الشيخ محمد رفعت</option>
+              <option value="naqshbandi" ${s.adhanVoice === "naqshbandi" ? "selected" : ""}>الشيخ النقشبندي</option>
             </select>
           </label>
-
-          <label>
-            مستوى صوت الأذان:
-            <span data-volume-label="adhanVolume">${s.adhanVolume}</span>%
-            <input type="range"
-                   min="0" max="100"
-                   value="${s.adhanVolume}"
-                   data-setting="adhanVolume">
+          <label>مستوى صوت الأذان: <span data-volume-label="adhanVolume">${s.adhanVolume}</span>%
+            <input type="range" min="0" max="100" value="${s.adhanVolume}" data-setting="adhanVolume">
           </label>
-
-          <label>
-            <input type="checkbox"
-                   data-setting="alertEnabled"
-                   ${s.alertEnabled ? "checked" : ""}>
-            تنبيه قبل الصلاة بـ15 دقيقة
+          <label><input type="checkbox" data-setting="alertEnabled" ${s.alertEnabled ? "checked" : ""}> تنبيه قبل الصلاة بـ15 دقيقة</label>
+          <label><input type="checkbox" data-setting="iqamaEnabled" ${s.iqamaEnabled ? "checked" : ""}> تنبيه الإقامة</label>
+          <label>مدة الإقامة بالدقائق
+            <input type="number" min="1" max="180" value="${s.iqamaMinutes}" data-setting="iqamaMinutes">
           </label>
-
-          <label>
-            <input type="checkbox"
-                   data-setting="iqamaEnabled"
-                   ${s.iqamaEnabled ? "checked" : ""}>
-            تنبيه الإقامة
+          <label><input type="checkbox" data-setting="duaEnabled" ${s.duaEnabled ? "checked" : ""}> تشغيل دعاء الشيخ الشعراوي بعد الأذان</label>
+          <label>مستوى صوت الدعاء: <span data-volume-label="duaVolume">${s.duaVolume}</span>%
+            <input type="range" min="0" max="100" value="${s.duaVolume}" data-setting="duaVolume">
           </label>
-
-          <label>
-            مدة الإقامة بالدقائق
-            <input type="number"
-                   min="1" max="180"
-                   value="${s.iqamaMinutes}"
-                   data-setting="iqamaMinutes">
+          <label>تعديل وقت الصلاة بالدقائق
+            <input type="number" min="-60" max="60" value="${s.timeOffsetMinutes}" data-setting="timeOffsetMinutes">
           </label>
-
-          <label>
-            <input type="checkbox"
-                   data-setting="duaEnabled"
-                   ${s.duaEnabled ? "checked" : ""}>
-            تشغيل دعاء الشيخ الشعراوي بعد الأذان
-          </label>
-
-          <label>
-            مستوى صوت الدعاء:
-            <span data-volume-label="duaVolume">${s.duaVolume}</span>%
-            <input type="range"
-                   min="0" max="100"
-                   value="${s.duaVolume}"
-                   data-setting="duaVolume">
-          </label>
-
-          <label>
-            تعديل وقت الصلاة بالدقائق
-            <input type="number"
-                   min="-60" max="60"
-                   value="${s.timeOffsetMinutes}"
-                   data-setting="timeOffsetMinutes">
-          </label>
-
-          <button type="button"
-                  data-action="test-adhan">
-            ▶ تجربة الأذان
-          </button>
-
+          <button type="button" data-action="test-adhan">▶ تجربة الأذان</button>
         </div>
       `;
     }).join("");
 
     container.querySelectorAll("[data-setting]").forEach(input => {
       input.addEventListener("change", handleSettingChange);
-      input.addEventListener("input", handleSettingChange);
+      if (input.type === "range") {
+        input.addEventListener("input", handleSettingChange);
+      }
     });
 
     container.querySelectorAll('[data-action="test-adhan"]')
       .forEach(button => {
         button.addEventListener("click", event => {
           const card = event.currentTarget.closest("[data-prayer]");
-
-          if (card) {
-            playAdhan(card.dataset.prayer, true);
-          }
+          if (card) playAdhan(card.dataset.prayer, true);
         });
       });
   }
@@ -603,68 +654,33 @@
   function handleSettingChange(event) {
     const input = event.currentTarget;
     const card = input.closest("[data-prayer]");
-
     if (!card) return;
 
     const prayerId = card.dataset.prayer;
     const key = input.dataset.setting;
-
     if (!key || !settings[prayerId]) return;
 
     let value;
+    if (input.type === "checkbox") value = input.checked;
+    else if (input.type === "number" || input.type === "range") value = Number(input.value);
+    else value = input.value;
 
-    if (input.type === "checkbox") {
-      value = input.checked;
-    } else if (
-      input.type === "number" ||
-      input.type === "range"
-    ) {
-      value = Number(input.value);
-    } else {
-      value = input.value;
-    }
-
-    if (key === "adhanVolume" || key === "duaVolume") {
-      value = clampNumber(value, 0, 100, 80);
-    }
-
-    if (key === "iqamaMinutes") {
-      value = clampNumber(value, 1, 180, 15);
-    }
-
-    if (key === "timeOffsetMinutes") {
-      value = clampNumber(value, -60, 60, 0);
-    }
+    if (key === "adhanVolume" || key === "duaVolume") value = clampNumber(value, 0, 100, 80);
+    if (key === "iqamaMinutes") value = clampNumber(value, 1, 180, 15);
+    if (key === "timeOffsetMinutes") value = clampNumber(value, -60, 60, 0);
 
     settings[prayerId][key] = value;
-
     saveSettings();
 
-    const label = card.querySelector(
-      `[data-volume-label="${key}"]`
-    );
+    const label = card.querySelector(`[data-volume-label="${key}"]`);
+    if (label) label.textContent = value;
 
-    if (label) {
-      label.textContent = value;
-    }
-
-    if (key === "timeOffsetMinutes") {
-      renderPrayerTimes();
-    }
-
-    if (key === "adhanEnabled" || key === "iqamaEnabled") {
-      connectLegacyPrayerSettings();
-    }
+    if (key === "timeOffsetMinutes") renderPrayerTimes();
+    if (key === "adhanEnabled" || key === "iqamaEnabled") connectLegacyPrayerSettings();
 
     if ([
-      "adhanEnabled",
-      "adhanMode",
-      "adhanVoice",
-      "adhanVolume",
-      "alertEnabled",
-      "duaEnabled",
-      "duaVolume",
-      "timeOffsetMinutes"
+      "adhanEnabled", "adhanMode", "adhanVoice", "adhanVolume",
+      "alertEnabled", "duaEnabled", "duaVolume", "timeOffsetMinutes"
     ].includes(key)) {
       lastNativeScheduleSignature = "";
       scheduleNativePrayerAlarms();
@@ -672,138 +688,149 @@
   }
 
   // ==========================================
-  // تحميل مواقيت الصلاة
+  // تخزين المواقيت وتحميلها
   // ==========================================
 
-  async function loadPrayerTimes() {
-    if (isLoading) return;
-
-    isLoading = true;
-
+  function savePrayerCache(timings, date) {
     try {
-      const now = new Date();
-
-      const date = [
-        String(now.getDate()).padStart(2, "0"),
-        String(now.getMonth() + 1).padStart(2, "0"),
-        now.getFullYear()
-      ].join("-");
-
-      const url =
-        "https://api.aladhan.com/v1/timings/" +
-        date +
-        "?latitude=" + encodeURIComponent(locationData.latitude) +
-        "&longitude=" + encodeURIComponent(locationData.longitude) +
-        "&method=" + METHOD;
-
-      const response = await fetch(url);
-
-      if (!response.ok) {
-        throw new Error("تعذر الاتصال بخدمة مواقيت الصلاة");
-      }
-
-      const result = await response.json();
-
-      if (!result.data || !result.data.timings) {
-        throw new Error("بيانات المواقيت غير صحيحة");
-      }
-
-      prayerTimes = result.data.timings;
-
-      localStorage.setItem(
-        CACHE_KEY,
-        JSON.stringify({
-          date: todayKey(),
-          latitude: locationData.latitude,
-          longitude: locationData.longitude,
-          timings: prayerTimes
-        })
-      );
-
-      renderPrayerTimes();
-      lastNativeScheduleSignature = "";
-      scheduleNativePrayerAlarms();
-
-      setText(
-        "prayer-audio-status",
-        "تم تحديث مواقيت الصلاة بنجاح"
-      );
-
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        date: dateKey(date),
+        latitude: locationData.latitude,
+        longitude: locationData.longitude,
+        timings
+      }));
     } catch (error) {
-      console.error("خطأ تحميل المواقيت:", error);
-
-      const hasCache = loadCachedPrayerTimes();
-
-      setText(
-        "prayer-audio-status",
-        hasCache
-          ? "تعذر تحديث المواقيت. يتم استخدام المواقيت المحفوظة."
-          : "تعذر تحميل المواقيت. تحقق من اتصال الإنترنت."
-      );
-
-    } finally {
-      isLoading = false;
+      console.error("تعذر حفظ المواقيت:", error);
     }
   }
 
   function loadCachedPrayerTimes() {
     try {
-      const cached = JSON.parse(
-        localStorage.getItem(CACHE_KEY) || "null"
-      );
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+      if (cached && cached.timings && cached.date === todayKey() &&
+          Number(cached.latitude) === Number(locationData.latitude) &&
+          Number(cached.longitude) === Number(locationData.longitude)) {
+        prayerTimes = cached.timings;
+        return true;
+      }
+    } catch (error) {
+      console.error("خطأ في قراءة المواقيت المحفوظة:", error);
+    }
+    return false;
+  }
+    // ==========================================
+  // تخزين المواقيت وتحميلها
+  // ==========================================
 
-      if (
-        cached &&
-        cached.timings &&
-        cached.date === todayKey() &&
-        Number(cached.latitude) === Number(locationData.latitude) &&
-        Number(cached.longitude) === Number(locationData.longitude)
-      ) {
+  function savePrayerCache(timings, date) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        date: dateKey(date),
+        latitude: locationData.latitude,
+        longitude: locationData.longitude,
+        timings
+      }));
+    } catch (error) {
+      console.error("تعذر حفظ المواقيت:", error);
+    }
+  }
+
+  function loadCachedPrayerTimes() {
+    try {
+      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+      if (cached && cached.timings && cached.date === todayKey() &&
+          Number(cached.latitude) === Number(locationData.latitude) &&
+          Number(cached.longitude) === Number(locationData.longitude)) {
         prayerTimes = cached.timings;
         renderPrayerTimes();
         return true;
       }
-
     } catch (error) {
       console.error("خطأ قراءة المواقيت المحفوظة:", error);
     }
-
     return false;
   }
 
-  function getAdjustedTime(prayerId) {
-    if (!prayerTimes || !prayerTimes[prayerId]) {
-      return null;
+  async function loadPrayerTimes() {
+    if (isLoading) return;
+    isLoading = true;
+
+    try {
+      calculateTodayOffline();
+      setText("prayer-audio-status", "المواقيت محسوبة على الجهاز، ويمكن استخدامها دون إنترنت.");
+      lastNativeScheduleSignature = "";
+      scheduleNativePrayerAlarms();
+    } catch (offlineError) {
+      console.error("تعذر الحساب المحلي للمواقيت:", offlineError);
+      if (!loadCachedPrayerTimes()) {
+        setText("prayer-audio-status", "تعذر حساب المواقيت. راجع إعدادات الموقع.");
+      }
     }
 
+    try {
+      const now = new Date();
+      const date = [
+        pad2(now.getDate()),
+        pad2(now.getMonth() + 1),
+        now.getFullYear()
+      ].join("-");
+
+      const url = "https://api.aladhan.com/v1/timings/" + date +
+        "?latitude=" + encodeURIComponent(locationData.latitude) +
+        "&longitude=" + encodeURIComponent(locationData.longitude) +
+        "&method=" + METHOD;
+
+      const controller = typeof AbortController !== "undefined"
+        ? new AbortController()
+        : null;
+      const timeoutId = controller
+        ? window.setTimeout(() => controller.abort(), 12000)
+        : null;
+
+      let response;
+      try {
+        response = await fetch(url, controller ? { signal: controller.signal } : {});
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
+      }
+
+      if (!response.ok) throw new Error("تعذر الاتصال بخدمة المواقيت");
+      const result = await response.json();
+      if (!result.data || !result.data.timings) {
+        throw new Error("بيانات المواقيت غير صحيحة");
+      }
+
+      prayerTimes = result.data.timings;
+      savePrayerCache(prayerTimes, now);
+      renderPrayerTimes();
+      lastNativeScheduleSignature = "";
+      scheduleNativePrayerAlarms();
+      setText("prayer-audio-status", "تم تحديث مواقيت الصلاة من الخدمة وحفظها على الجهاز.");
+    } catch (error) {
+      console.warn("تعذر تحديث المواقيت من الإنترنت، سيستمر الحساب المحلي:", error);
+      setText("prayer-audio-status", "المواقيت تعمل بالحساب المحلي دون إنترنت.");
+    } finally {
+      isLoading = false;
+    }
+  }
+
+  function getAdjustedTime(prayerId) {
+    if (!prayerTimes || !prayerTimes[prayerId]) return null;
     const original = String(prayerTimes[prayerId]).split(" ")[0];
     const date = getPrayerDateTime(original);
-
     if (!date) return null;
 
-    date.setMinutes(
-      date.getMinutes() + settings[prayerId].timeOffsetMinutes
-    );
-
-    return (
-      String(date.getHours()).padStart(2, "0") +
-      ":" +
-      String(date.getMinutes()).padStart(2, "0")
-    );
+    date.setMinutes(date.getMinutes() + settings[prayerId].timeOffsetMinutes);
+    return pad2(date.getHours()) + ":" + pad2(date.getMinutes());
   }
 
   function renderPrayerTimes() {
     if (!prayerTimes) return;
-
     PRAYERS.forEach(prayer => {
       const time = getAdjustedTime(prayer.id);
       const element = document.getElementById(prayer.element);
-
-      if (element && time) {
-        element.textContent = formatTime(time);
-      }
+      if (element && time) element.textContent = formatTime(time);
     });
-
     updateNextPrayer();
   }
 
@@ -813,14 +840,12 @@
 
   function updateNextPrayer() {
     if (!prayerTimes) return;
-
     const now = new Date();
     let next = null;
 
     for (const prayer of PRAYERS) {
       const time = getAdjustedTime(prayer.id);
       const date = getPrayerDateTime(time);
-
       if (date && date > now) {
         next = { ...prayer, date, time };
         break;
@@ -838,28 +863,14 @@
     setText("next-prayer-name", next.name);
     setText("next-prayer-time", formatTime(next.time));
 
-    const remaining = Math.max(
-      0,
-      next.date.getTime() - now.getTime()
-    );
+    const remaining = Math.max(0, next.date.getTime() - now.getTime());
+    const hours = Math.floor(remaining / 3600000);
+    const minutes = Math.floor((remaining % 3600000) / 60000);
+    const seconds = Math.floor((remaining % 60000) / 1000);
+    const text = pad2(hours) + ":" + pad2(minutes) + ":" + pad2(seconds);
 
-  const hours = Math.floor(remaining / 3600000);
-
-const minutes = Math.floor(
-  (remaining % 3600000) / 60000
-);
-
-const seconds = Math.floor(
-  (remaining % 60000) / 1000
-);
-
-const countdownText =
-  `${String(hours).padStart(2, "0")}:` +
-  `${String(minutes).padStart(2, "0")}:` +
-  `${String(seconds).padStart(2, "0")}`;
-
-setText("countdown", countdownText);
-setText("next-prayer-countdown", countdownText);
+    setText("countdown", text);
+    setText("next-prayer-countdown", text);
   }
 
   // ==========================================
@@ -872,64 +883,36 @@ setText("next-prayer-countdown", countdownText);
       currentAudio.currentTime = 0;
       currentAudio = null;
     }
-
     setText("prayer-audio-status", "تم إيقاف الصوت");
   }
 
   function playAudio(file, volume, label, onEnded) {
     stopAudio();
-
-    const audio = new Audio(
-      AUDIO_BASE + encodeURIComponent(file)
-    );
-
+    const audio = new Audio(AUDIO_BASE + encodeURIComponent(file));
     audio.volume = clampNumber(volume, 0, 100, 80) / 100;
     audio.preload = "auto";
-
     currentAudio = audio;
 
     audio.addEventListener("ended", () => {
-      if (currentAudio === audio) {
-        currentAudio = null;
-      }
-
-      if (typeof onEnded === "function") {
-        onEnded();
-      }
+      if (currentAudio === audio) currentAudio = null;
+      if (typeof onEnded === "function") onEnded();
     });
 
     audio.addEventListener("error", () => {
-      if (currentAudio === audio) {
-        currentAudio = null;
-      }
-
-      setText(
-        "prayer-audio-status",
-        "تعذر تشغيل الملف الصوتي. تأكد من وجود الملف داخل assets/audio."
-      );
+      if (currentAudio === audio) currentAudio = null;
+      setText("prayer-audio-status", "تعذر تشغيل الملف الصوتي. تأكد من وجود الملف داخل assets/audio.");
     });
 
-    setText(
-      "prayer-audio-status",
-      "جارٍ تشغيل " + label
-    );
-
+    setText("prayer-audio-status", "جارٍ تشغيل " + label);
     audio.play().catch(error => {
       console.error("خطأ تشغيل الصوت:", error);
-
-      setText(
-        "prayer-audio-status",
-        "تعذر التشغيل. اضغط زر تجربة الصوت أولًا للسماح بتشغيل الصوت."
-      );
+      setText("prayer-audio-status", "تعذر التشغيل. اضغط زر تجربة الصوت أولًا للسماح بتشغيل الصوت.");
     });
   }
 
   function playAdhan(prayerId, testMode) {
     const s = settings[prayerId];
-
-    if (!s || (!s.adhanEnabled && !testMode)) {
-      return;
-    }
+    if (!s || (!s.adhanEnabled && !testMode)) return;
 
     const voice = ADHANS[s.adhanVoice] || ADHANS.rifaat;
     const shouldPlayDua = !testMode && s.duaEnabled;
@@ -938,51 +921,28 @@ setText("next-prayer-countdown", countdownText);
       voice.file,
       s.adhanVolume,
       "أذان " + voice.name,
-      shouldPlayDua
-        ? () => playDua(prayerId, false)
-        : null
+      shouldPlayDua ? () => playDua(prayerId, false) : null
     );
   }
 
   function playDua(prayerId, testMode) {
     const s = settings[prayerId];
-
-    if (!s || (!s.duaEnabled && !testMode)) {
-      return;
-    }
-
-    playAudio(
-      DUA_FILE,
-      s.duaVolume,
-      "دعاء الشيخ الشعراوي"
-    );
+    if (!s || (!s.duaEnabled && !testMode)) return;
+    playAudio(DUA_FILE, s.duaVolume, "دعاء الشيخ الشعراوي");
   }
-
-  // ==========================================
+    // ==========================================
   // الإشعارات
   // ==========================================
 
   async function requestNotifications() {
     if (!("Notification" in window)) {
-      setText(
-        "prayer-notification-status",
-        "هذا الجهاز لا يدعم إشعارات المتصفح."
-      );
+      setText("prayer-notification-status", "هذا الجهاز لا يدعم إشعارات المتصفح.");
       return;
     }
-
     try {
       const permission = await Notification.requestPermission();
-
       updateNotificationStatus();
-
-      if (permission === "granted") {
-        showNotification(
-          "يقين",
-          "تم تفعيل إشعارات الصلاة بنجاح"
-        );
-      }
-
+      if (permission === "granted") showNotification("يقين", "تم تفعيل إشعارات الصلاة بنجاح");
     } catch (error) {
       console.error("خطأ طلب الإشعارات:", error);
     }
@@ -990,28 +950,16 @@ setText("next-prayer-countdown", countdownText);
 
   function updateNotificationStatus() {
     let status = "الإشعارات غير مدعومة";
-
     if ("Notification" in window) {
-      if (Notification.permission === "granted") {
-        status = "الإشعارات مفعلة";
-      } else if (Notification.permission === "denied") {
-        status = "الإشعارات محظورة من إعدادات الجهاز";
-      } else {
-        status = "لم يتم تفعيل الإشعارات بعد";
-      }
+      if (Notification.permission === "granted") status = "الإشعارات مفعلة";
+      else if (Notification.permission === "denied") status = "الإشعارات محظورة من إعدادات الجهاز";
+      else status = "لم يتم تفعيل الإشعارات بعد";
     }
-
     setText("prayer-notification-status", status);
   }
 
   async function showNotification(title, body) {
-    if (
-      !("Notification" in window) ||
-      Notification.permission !== "granted"
-    ) {
-      return;
-    }
-
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
     const options = {
       body,
       icon: "./assets/icon-512 (1).png",
@@ -1019,49 +967,31 @@ setText("next-prayer-countdown", countdownText);
       dir: "rtl",
       lang: "ar"
     };
-
     try {
       if ("serviceWorker" in navigator) {
-        const registration =
-          await navigator.serviceWorker.ready;
-
+        const registration = await navigator.serviceWorker.ready;
         if (registration && registration.showNotification) {
           await registration.showNotification(title, options);
           return;
         }
       }
-
       new Notification(title, options);
-
     } catch (error) {
       console.error("تعذر عرض الإشعار:", error);
     }
   }
 
   function testNotification() {
-    if (
-      !("Notification" in window) ||
-      Notification.permission !== "granted"
-    ) {
+    if (!("Notification" in window) || Notification.permission !== "granted") {
       requestNotifications();
       return;
     }
-
-    showNotification(
-      "تجربة إشعارات يقين",
-      "الإشعارات تعمل بنجاح بإذن الله"
-    );
+    showNotification("تجربة إشعارات يقين", "الإشعارات تعمل بنجاح بإذن الله");
   }
-
-  // ==========================================
-  // منع تكرار التنبيهات
-  // ==========================================
 
   function loadAlertHistory() {
     try {
-      return JSON.parse(
-        localStorage.getItem(ALERTS_KEY) || "{}"
-      );
+      return JSON.parse(localStorage.getItem(ALERTS_KEY) || "{}");
     } catch (error) {
       return {};
     }
@@ -1069,10 +999,7 @@ setText("next-prayer-countdown", countdownText);
 
   function saveAlertHistory(history) {
     try {
-      localStorage.setItem(
-        ALERTS_KEY,
-        JSON.stringify(history)
-      );
+      localStorage.setItem(ALERTS_KEY, JSON.stringify(history));
     } catch (error) {
       console.error("تعذر حفظ سجل التنبيهات:", error);
     }
@@ -1080,108 +1007,61 @@ setText("next-prayer-countdown", countdownText);
 
   function sendOnce(key, title, body) {
     const history = loadAlertHistory();
-
     if (history[key]) return;
-
     history[key] = true;
     saveAlertHistory(history);
-
     showNotification(title, body);
   }
 
   // ==========================================
-  // متابعة مواقيت الصلاة والتنبيهات
+  // متابعة المواقيت والتنبيهات داخل التطبيق
   // ==========================================
 
   function checkPrayerEvents() {
     if (!prayerTimes) return;
-
     const now = new Date();
-    const dateKey = todayKey();
-
-    const currentMinute =
-      dateKey + "-" +
-      String(now.getHours()).padStart(2, "0") + ":" +
-      String(now.getMinutes()).padStart(2, "0");
-
-    if (lastCheckedMinute === currentMinute) {
-      return;
-    }
-
+    const currentDate = todayKey();
+    const currentMinute = currentDate + "-" + pad2(now.getHours()) + ":" + pad2(now.getMinutes());
+    if (lastCheckedMinute === currentMinute) return;
     lastCheckedMinute = currentMinute;
 
     PRAYERS.forEach(prayer => {
       const s = settings[prayer.id];
       const time = getAdjustedTime(prayer.id);
       const prayerDate = getPrayerDateTime(time);
-
       if (!prayerDate) return;
 
-      const prayerKey = dateKey + "-" + prayer.id;
-
-      const difference = Math.round(
-        (prayerDate.getTime() - now.getTime()) / 60000
-      );
+      const key = currentDate + "-" + prayer.id;
+      const difference = Math.round((prayerDate.getTime() - now.getTime()) / 60000);
 
       if (difference === 15 && s.alertEnabled) {
-        sendOnce(
-          prayerKey + "-before",
-          "اقترب موعد صلاة " + prayer.name,
-          "متبقي 15 دقيقة على صلاة " + prayer.name
-        );
+        sendOnce(key + "-before", "اقترب موعد صلاة " + prayer.name,
+          "متبقي 15 دقيقة على صلاة " + prayer.name);
       }
 
       if (difference === 0) {
-        sendOnce(
-          prayerKey + "-adhan",
-          "حان الآن موعد صلاة " + prayer.name,
-          "حي على الصلاة"
-        );
-
-        if (s.adhanEnabled && s.adhanMode === "auto") {
-          playAdhan(prayer.id, false);
-        }
-
-        if (s.iqamaEnabled) {
-          scheduleIqamaNotification(
-            prayer,
-            s,
-            prayerKey
-          );
-        }
+        sendOnce(key + "-adhan", "حان الآن موعد صلاة " + prayer.name, "حي على الصلاة");
+        if (s.adhanEnabled && s.adhanMode === "auto") playAdhan(prayer.id, false);
+        if (s.iqamaEnabled) scheduleIqamaNotification(prayer, s, key);
       }
     });
   }
 
-  function scheduleIqamaNotification(
-    prayer,
-    settingsForPrayer,
-    prayerKey
-  ) {
-    const delay =
-      settingsForPrayer.iqamaMinutes * 60000;
-
+  function scheduleIqamaNotification(prayer, settingsForPrayer, prayerKey) {
+    const delay = settingsForPrayer.iqamaMinutes * 60000;
     window.setTimeout(() => {
-      sendOnce(
-        prayerKey + "-iqama",
-        "موعد الإقامة",
-        "حان موعد إقامة صلاة " + prayer.name
-      );
+      sendOnce(prayerKey + "-iqama", "موعد الإقامة", "حان موعد إقامة صلاة " + prayer.name);
     }, delay);
   }
 
   // ==========================================
-  // تحديث اليوم
+  // تغيير اليوم
   // ==========================================
 
   function startPrayerTimer() {
-    if (timer) {
-      clearInterval(timer);
-    }
-
+    if (timer) clearInterval(timer);
     timer = setInterval(() => {
       const currentDate = todayKey();
-
       if (currentDate !== lastDate) {
         lastDate = currentDate;
         lastCheckedMinute = "";
@@ -1189,100 +1069,40 @@ setText("next-prayer-countdown", countdownText);
         lastNativeScheduleSignature = "";
         loadPrayerTimes();
       }
-
       checkPrayerEvents();
       updateNextPrayer();
-
     }, 1000);
   }
 
   // ==========================================
-  // جدولة الأذان والتنبيه الأصلي في Android
+  // جدولة أندرويد الأصلية
   // ==========================================
-
-  let nativeScheduleRunning = false;
-  let nativeScheduleQueued = false;
-  let lastNativeScheduleSignature = "";
 
   function getNativePrayerPlugin() {
     return window.Capacitor?.Plugins?.YaqeenPrayer || null;
   }
 
-  function getDateForApi(date) {
-    return [
-      String(date.getDate()).padStart(2, "0"),
-      String(date.getMonth() + 1).padStart(2, "0"),
-      date.getFullYear()
-    ].join("-");
-  }
-
-  async function fetchTimingsForNativeSchedule(date) {
-    const url =
-      "https://api.aladhan.com/v1/timings/" +
-      getDateForApi(date) +
-      "?latitude=" + encodeURIComponent(locationData.latitude) +
-      "&longitude=" + encodeURIComponent(locationData.longitude) +
-      "&method=" + METHOD;
-
-    const response = await fetch(url);
-
-    if (!response.ok) {
-      throw new Error("تعذر تحميل مواقيت الأيام القادمة");
-    }
-
-    const result = await response.json();
-
-    if (!result.data || !result.data.timings) {
-      throw new Error("بيانات مواقيت الأيام القادمة غير صحيحة");
-    }
-
-    return result.data.timings;
-  }
-
-  // إنشاء مواعيد التنبيه والأذان لكل يوم
   function buildNativeScheduleForDay(day, timings, schedules) {
     PRAYERS.forEach(prayer => {
       const prayerSettings = settings[prayer.id];
-
       if (!prayerSettings) return;
 
-      const rawTime = String(
-        timings[prayer.id] || ""
-      ).split(" ")[0];
-
+      const rawTime = String(timings[prayer.id] || "").split(" ")[0];
       const parts = rawTime.split(":");
       const hour = Number(parts[0]);
       const minute = Number(parts[1]);
 
-      if (
-        !Number.isFinite(hour) ||
-        !Number.isFinite(minute) ||
-        hour < 0 || hour > 23 ||
-        minute < 0 || minute > 59
-      ) {
-        return;
-      }
+      if (!Number.isFinite(hour) || !Number.isFinite(minute) ||
+          hour < 0 || hour > 23 || minute < 0 || minute > 59) return;
 
       const prayerDate = new Date(day);
       prayerDate.setHours(hour, minute, 0, 0);
-
-      prayerDate.setMinutes(
-        prayerDate.getMinutes() +
-        (Number(prayerSettings.timeOffsetMinutes) || 0)
-      );
-
-      // ======================================
-      // تنبيه صوتي قبل الصلاة بـ 15 دقيقة
-      // يعمل حتى لو كان الأذان نفسه غير مفعّل
-      // ======================================
+      prayerDate.setMinutes(prayerDate.getMinutes() +
+        (Number(prayerSettings.timeOffsetMinutes) || 0));
 
       if (prayerSettings.alertEnabled) {
         const alertDate = new Date(prayerDate);
-
-        alertDate.setMinutes(
-          alertDate.getMinutes() - 15
-        );
-
+        alertDate.setMinutes(alertDate.getMinutes() - 15);
         if (alertDate.getTime() > Date.now()) {
           schedules.push({
             type: "alert",
@@ -1294,18 +1114,10 @@ setText("next-prayer-countdown", countdownText);
         }
       }
 
-      // ======================================
-      // الأذان في موعد الصلاة
-      // ======================================
-
-      if (
-        prayerSettings.adhanEnabled &&
-        prayerSettings.adhanMode === "auto" &&
-        prayerDate.getTime() > Date.now()
-      ) {
-        const voice =
-          ADHANS[prayerSettings.adhanVoice] || ADHANS.rifaat;
-
+      if (prayerSettings.adhanEnabled &&
+          prayerSettings.adhanMode === "auto" &&
+          prayerDate.getTime() > Date.now()) {
+        const voice = ADHANS[prayerSettings.adhanVoice] || ADHANS.rifaat;
         schedules.push({
           type: "adhan",
           time: prayerDate.getTime(),
@@ -1321,37 +1133,25 @@ setText("next-prayer-countdown", countdownText);
 
   async function requestNativeExactAlarmPermission() {
     const plugin = getNativePrayerPlugin();
-
     if (!plugin || typeof plugin.requestExactAlarmPermission !== "function") {
-      setText(
-        "prayer-notification-status",
-        "إعداد التنبيه الدقيق متاح داخل نسخة أندرويد من التطبيق."
-      );
+      setText("prayer-notification-status",
+        "إعداد التنبيه الدقيق متاح داخل نسخة أندرويد من التطبيق.");
       return;
     }
-
     try {
       await plugin.requestExactAlarmPermission();
-
-      setText(
-        "prayer-notification-status",
-        "إذا ظهرت إعدادات أندرويد، فعّل السماح بالتنبيهات الدقيقة ثم ارجع إلى يقين."
-      );
+      setText("prayer-notification-status",
+        "إذا ظهرت إعدادات أندرويد، فعّل السماح بالتنبيهات الدقيقة ثم ارجع إلى يقين.");
     } catch (error) {
       console.error("تعذر طلب صلاحية التنبيه الدقيق:", error);
-      setText(
-        "prayer-notification-status",
-        "تعذر فتح إعدادات التنبيه الدقيق. راجع أذونات التطبيق في أندرويد."
-      );
+      setText("prayer-notification-status",
+        "تعذر فتح إعدادات التنبيه الدقيق. راجع أذونات التطبيق في أندرويد.");
     }
   }
 
   async function scheduleNativePrayerAlarms() {
     const plugin = getNativePrayerPlugin();
-
-    if (!plugin || typeof plugin.schedule !== "function") {
-      return;
-    }
+    if (!plugin || typeof plugin.schedule !== "function") return;
 
     if (nativeScheduleRunning) {
       nativeScheduleQueued = true;
@@ -1364,16 +1164,11 @@ setText("next-prayer-countdown", countdownText);
       settings
     });
 
-    if (signature === lastNativeScheduleSignature) {
-      return;
-    }
-
+    if (signature === lastNativeScheduleSignature) return;
     nativeScheduleRunning = true;
 
     try {
-      // نحضر مواقيت 7 أيام كاملة.
-      // إذا فشل تحميل أي يوم، لا نلغي الجدولة القديمة.
-      const days = [];
+      const schedules = [];
 
       for (let offset = 0; offset < 7; offset++) {
         const day = new Date();
@@ -1382,63 +1177,34 @@ setText("next-prayer-countdown", countdownText);
 
         const timings = offset === 0 && prayerTimes
           ? prayerTimes
-          : await fetchTimingsForNativeSchedule(day);
+          : calculatePrayerTimesForDate(day);
 
-        days.push({ day, timings });
+        buildNativeScheduleForDay(day, timings, schedules);
       }
 
-      const schedules = [];
-
-      days.forEach(item => {
-        buildNativeScheduleForDay(
-          item.day,
-          item.timings,
-          schedules
-        );
-      });
-
       schedules.sort((a, b) => a.time - b.time);
-
       const result = await plugin.schedule({ schedules });
 
       if (result && result.permissionRequired) {
-        setText(
-          "prayer-notification-status",
-          "يلزم السماح بالتنبيهات الدقيقة من الزر الموجود أعلاه حتى يعمل الأذان والتنبيه والتطبيق مغلق."
-        );
+        setText("prayer-notification-status",
+          "يلزم السماح بالتنبيهات الدقيقة من الزر الموجود أعلاه حتى يعمل الأذان والتطبيق مغلقًا.");
         return;
       }
 
       if (result && result.scheduled) {
         lastNativeScheduleSignature = signature;
-
-        const alertCount = schedules.filter(
-          item => item.type === "alert"
-        ).length;
-
-        const adhanCount = schedules.filter(
-          item => item.type === "adhan"
-        ).length;
-
-        setText(
-          "prayer-notification-status",
-          "تمت جدولة " + alertCount +
-          " تنبيهًا قبل الصلاة و" + adhanCount +
-          " موعد أذان للأيام السبعة القادمة على أندرويد."
-        );
+        const alertCount = schedules.filter(item => item.type === "alert").length;
+        const adhanCount = schedules.filter(item => item.type === "adhan").length;
+        setText("prayer-notification-status",
+          "تمت جدولة " + alertCount + " تنبيهًا قبل الصلاة و" +
+          adhanCount + " موعد أذان للأيام السبعة القادمة على أندرويد.");
       }
-
     } catch (error) {
       console.error("تعذرت جدولة الصلاة على أندرويد:", error);
-
-      setText(
-        "prayer-notification-status",
-        "تعذر تحديث جدول الصلاة. تأكد من الإنترنت، وستظل الجدولة السابقة كما هي."
-      );
-
+      setText("prayer-notification-status",
+        "تعذر تحديث جدول الصلاة. ستظل الجدولة السابقة كما هي.");
     } finally {
       nativeScheduleRunning = false;
-
       if (nativeScheduleQueued) {
         nativeScheduleQueued = false;
         lastNativeScheduleSignature = "";
@@ -1460,35 +1226,29 @@ setText("next-prayer-countdown", countdownText);
 
   async function initPrayerSystem() {
     createPrayerInterface();
-
     lastDate = todayKey();
 
     const hasCache = loadCachedPrayerTimes();
-
     if (!hasCache) {
-      await loadPrayerTimes();
-    } else {
-      loadPrayerTimes();
+      try {
+        calculateTodayOffline();
+      } catch (error) {
+        console.error("تعذر الحساب المحلي عند بدء التطبيق:", error);
+      }
     }
 
     updateLocationLabel();
     updateNotificationStatus();
     connectLegacyPrayerSettings();
 
+    scheduleNativePrayerAlarms();
+    loadPrayerTimes();
     startPrayerTimer();
-
-    // الأذان والتنبيه بعد إغلاق التطبيق
-    // يعتمدان على نظام Android الأصلي.
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener(
-      "DOMContentLoaded",
-      initPrayerSystem,
-      { once: true }
-    );
+    document.addEventListener("DOMContentLoaded", initPrayerSystem, { once: true });
   } else {
     initPrayerSystem();
   }
-
 })();
