@@ -1,4 +1,4 @@
-
+```yaml
 name: Build Yaqeen Android APK
 
 on:
@@ -45,12 +45,13 @@ jobs:
 
       - name: Generate Android icons
         run: npm run icons -- --assetPath resources
-      - name: Prepare native prayer system
-        run: node scripts/prepare-android-native.cjs
 
       - name: Sync Android project
         run: npx cap sync android
-     
+
+      - name: Prepare native prayer system
+        run: node scripts/prepare-android-native.cjs
+
       - name: Build APK
         run: |
           cd android
@@ -64,3 +65,4 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+```
