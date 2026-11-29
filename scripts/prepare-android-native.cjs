@@ -708,7 +708,6 @@ for (const permission of permissions) {
   }
 }
 
-
 // تسجيل مكونات نظام الصلاة
 const components = [
   '    <receiver android:name=".YaqeenAlarmReceiver" android:exported="false" />',
@@ -730,17 +729,6 @@ for (const component of components) {
     manifest = manifest.replace(
       "</application>",
       component + "\n</application>"
-    );
-  }
-}
-
-
-  const nameMatch = component.match(/android:name="([^"]+)"/);
-
-  if (nameMatch && !manifest.includes(nameMatch[1])) {
-    manifest = manifest.replace(
-      "</application>",
-      component + "\n    </application>"
     );
   }
 }
