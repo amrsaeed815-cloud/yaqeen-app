@@ -55,13 +55,14 @@ const packageDir = path.join(JAVA_ROOT, ...packageName.split("."));
 
 fs.mkdirSync(RAW, { recursive: true });
 
-// نسخ ملفات الأذان والدعاء إلى موارد أندرويد
+// نسخ الأصوات إلى موارد أندرويد
 const audioFiles = [
   ["محمد رفعت.mp4", "yaqeen_mohamed_refaat.mp4"],
   ["اذان.mp4", "yaqeen_nashqbandi.mp4"],
   ["الشعراوي.mp4", "yaqeen_shaarawy.mp4"],
   ["yaqeen_pre_prayer.mp3", "yaqeen_pre_prayer.mp3"]
 ];
+
 for (const [source, destination] of audioFiles) {
   const from = path.join(ROOT, "assets", "audio", source);
 
@@ -70,10 +71,10 @@ for (const [source, destination] of audioFiles) {
   }
 
   fs.copyFileSync(from, path.join(RAW, destination));
-  console.log("Copied offline audio:", source, "->", destination);
+  console.log("Copied audio:", source);
 }
 
-// إضافة إضافة جدولة الصلاة الأصلية
+// إضافة جدولة الصلاة
 writeFile(
   path.join(packageDir, "YaqeenPrayerPlugin.java"),
   `
@@ -89,8 +90,8 @@ import android.provider.Settings;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -146,10 +147,13 @@ public class YaqeenPrayerPlugin extends Plugin {
                 if (time <= System.currentTimeMillis()) continue;
 
                 String name = item.optString("name", "الصلاة");
+                String type = item.optString("type", "adhan");
+
                 String sound = item.optString(
                     "sound",
                     "yaqeen_mohamed_refaat"
                 );
+
                 boolean dua = item.optBoolean("dua", true);
 
                 int id = (int) (time % Integer.MAX_VALUE);
@@ -159,6 +163,7 @@ public class YaqeenPrayerPlugin extends Plugin {
                     YaqeenAlarmReceiver.class
                 );
 
+                alarmIntent.putExtra("type", type);
                 alarmIntent.putExtra("name", name);
                 alarmIntent.putExtra("sound", sound);
                 alarmIntent.putExtra("dua", dua);
@@ -288,7 +293,7 @@ public class YaqeenPrayerPlugin extends Plugin {
 `
 );
 
-// استقبال موعد الأذان
+// استقبال موعد الأذان أو التنبيه
 writeFile(
   path.join(packageDir, "YaqeenAlarmReceiver.java"),
   `
@@ -304,11 +309,14 @@ public class YaqeenAlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
 
+        if (intent == null) return;
+
         Intent service = new Intent(
             context,
             YaqeenAdhanService.class
         );
 
+        service.putExtra("type", intent.getStringExtra("type"));
         service.putExtra("name", intent.getStringExtra("name"));
         service.putExtra("sound", intent.getStringExtra("sound"));
         service.putExtra("dua", intent.getBooleanExtra("dua", true));
@@ -370,7 +378,9 @@ public class YaqeenAdhanService extends Service {
     }
 
     private void createChannel() {
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL,
                 "تنبيهات الصلاة",
@@ -428,127 +438,6 @@ public class YaqeenAdhanService extends Service {
     }
 
     private void playAudio(int resource, boolean isAdhan, int startId) {
-        try {
-            player = MediaPlayer.create(this, resource);
-
-            if (player == null) {
-                continueOrFinish(isAdhan, startId);
-                return;
-            }
-
-            MediaPlayer currentPlayer = player;
-
-            currentPlayer.setOnCompletionListener(mp -> {
-                mp.release();
-
-                if (player == mp) {
-                    player = null;
-                }
-
-                continueOrFinish(isAdhan, startId);
-            });
-
-            currentPlayer.setOnErrorListener((mp, what, extra) -> {
-                mp.release();
-
-                if (player == mp) {
-                    player = null;
-                }
-
-                continueOrFinish(isAdhan, startId);
-                return true;
-            });
-
-            currentPlayer.start();
-
-        } catch (Exception e) {
-            stopPlayer();
-            continueOrFinish(isAdhan, startId);
-        }
-    }
-
-    private void continueOrFinish(boolean wasAdhan, int startId) {
-        if (wasAdhan && playDuaAfterAdhan) {
-            playAudio(duaResource, false, startId);
-        } else {
-            stopPlayer();
-            stopForeground(true);
-            stopSelf(startId);
-        }
-    }
-
-    private void stopPlayer() {
-        if (player != null) {
-            try {
-                player.setOnCompletionListener(null);
-                player.setOnErrorListener(null);
-
-                if (player.isPlaying()) {
-                    player.stop();
-                }
-
-                player.release();
-            } catch (Exception ignored) {}
-
-            player = null;
-        }
-    }
-
-    @Override
-    public void onDestroy() {
-        stopPlayer();
-        super.onDestroy();
-    }
-
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
-}
-`
-);
-
-            channel.setDescription("تنبيهات مواقيت الصلاة");
-
-            getSystemService(NotificationManager.class)
-                .createNotificationChannel(channel);
-        }
-    }
-
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-
-        stopPlayer();
-
-        String sound = intent == null
-            ? "yaqeen_mohamed_refaat"
-            : intent.getStringExtra("sound");
-
-        if (sound == null || sound.trim().isEmpty()) {
-            sound = "yaqeen_mohamed_refaat";
-        }
-
-        playDuaAfterAdhan =
-            intent == null || intent.getBooleanExtra("dua", true);
-
-        int adhanResource = getResources().getIdentifier(
-            sound,
-            "raw",
-            getPackageName()
-        );
-
-        if (adhanResource == 0) {
-            adhanResource = R.raw.yaqeen_mohamed_refaat;
-        }
-
-        duaResource = R.raw.yaqeen_shaarawy;
-
-        playAudio(adhanResource, true, startId);
-
-        return START_NOT_STICKY;
-    }
-
-    private void playAudio(int resource, boolean isAdhan, int startId) {
 
         try {
 
@@ -585,7 +474,6 @@ public class YaqeenAdhanService extends Service {
             currentPlayer.start();
 
         } catch (Exception e) {
-
             stopPlayer();
             continueOrFinish(isAdhan, startId);
         }
@@ -676,10 +564,7 @@ public class YaqeenBootReceiver extends BroadcastReceiver {
         try {
 
             android.content.SharedPreferences prefs =
-                context.getSharedPreferences(
-                    PREFS,
-                    Context.MODE_PRIVATE
-                );
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
             String saved = prefs.getString(SCHEDULES, null);
 
@@ -705,6 +590,7 @@ public class YaqeenBootReceiver extends BroadcastReceiver {
                 if (time <= System.currentTimeMillis()) continue;
 
                 String name = item.optString("name", "الصلاة");
+                String type = item.optString("type", "adhan");
 
                 String sound = item.optString(
                     "sound",
@@ -720,6 +606,7 @@ public class YaqeenBootReceiver extends BroadcastReceiver {
                     YaqeenAlarmReceiver.class
                 );
 
+                alarmIntent.putExtra("type", type);
                 alarmIntent.putExtra("name", name);
                 alarmIntent.putExtra("sound", sound);
                 alarmIntent.putExtra("dua", dua);
@@ -733,15 +620,12 @@ public class YaqeenBootReceiver extends BroadcastReceiver {
                 );
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-
                     manager.setExactAndAllowWhileIdle(
                         AlarmManager.RTC_WAKEUP,
                         time,
                         pending
                     );
-
                 } else {
-
                     manager.setExact(
                         AlarmManager.RTC_WAKEUP,
                         time,
@@ -824,7 +708,7 @@ for (const permission of permissions) {
   }
 }
 
-// مكونات نظام الأذان
+// تسجيل مكونات نظام الصلاة
 const components = [
   '<receiver android:name=".YaqeenAlarmReceiver" android:exported="false" />',
 
@@ -836,13 +720,18 @@ const components = [
   '</receiver>',
 
   '<service android:name=".YaqeenAdhanService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'
-].join("\n        ");
+];
 
-if (!manifest.includes("YaqeenAdhanService")) {
-  manifest = manifest.replace(
-    "</application>",
-    components + "\n    </application>"
-  );
+for (const component of components) {
+
+  const nameMatch = component.match(/android:name="([^"]+)"/);
+
+  if (nameMatch && !manifest.includes(nameMatch[1])) {
+    manifest = manifest.replace(
+      "</application>",
+      component + "\n    </application>"
+    );
+  }
 }
 
 fs.writeFileSync(MANIFEST, manifest, "utf8");
