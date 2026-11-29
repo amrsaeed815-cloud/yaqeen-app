@@ -323,7 +323,7 @@ public class YaqeenAlarmReceiver extends BroadcastReceiver {
 `
 );
 
-// تشغيل الأذان ثم دعاء الشعراوي
+// تشغيل تنبيه اقتربت الصلاة أو الأذان ثم دعاء الشعراوي
 writeFile(
   path.join(packageDir, "YaqeenAdhanService.java"),
   `
@@ -361,7 +361,7 @@ public class YaqeenAdhanService extends Service {
 
         Notification notification = builder
             .setContentTitle("يقين")
-            .setContentText("حان الآن موعد الصلاة")
+            .setContentText("تنبيه مواقيت الصلاة")
             .setSmallIcon(getApplicationInfo().icon)
             .setOngoing(true)
             .build();
@@ -370,14 +370,143 @@ public class YaqeenAdhanService extends Service {
     }
 
     private void createChannel() {
-
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL,
-                "أذان يقين",
+                "تنبيهات الصلاة",
                 NotificationManager.IMPORTANCE_HIGH
             );
+
+            channel.setDescription("تنبيهات وأذان تطبيق يقين");
+
+            getSystemService(NotificationManager.class)
+                .createNotificationChannel(channel);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+
+        stopPlayer();
+
+        String type = intent == null
+            ? "adhan"
+            : intent.getStringExtra("type");
+
+        if ("alert".equals(type)) {
+            playDuaAfterAdhan = false;
+            playAudio(R.raw.yaqeen_pre_prayer, false, startId);
+            return START_NOT_STICKY;
+        }
+
+        String sound = intent == null
+            ? "yaqeen_mohamed_refaat"
+            : intent.getStringExtra("sound");
+
+        if (sound == null || sound.trim().isEmpty()) {
+            sound = "yaqeen_mohamed_refaat";
+        }
+
+        playDuaAfterAdhan =
+            intent == null || intent.getBooleanExtra("dua", true);
+
+        int adhanResource = getResources().getIdentifier(
+            sound,
+            "raw",
+            getPackageName()
+        );
+
+        if (adhanResource == 0) {
+            adhanResource = R.raw.yaqeen_mohamed_refaat;
+        }
+
+        duaResource = R.raw.yaqeen_shaarawy;
+
+        playAudio(adhanResource, true, startId);
+
+        return START_NOT_STICKY;
+    }
+
+    private void playAudio(int resource, boolean isAdhan, int startId) {
+        try {
+            player = MediaPlayer.create(this, resource);
+
+            if (player == null) {
+                continueOrFinish(isAdhan, startId);
+                return;
+            }
+
+            MediaPlayer currentPlayer = player;
+
+            currentPlayer.setOnCompletionListener(mp -> {
+                mp.release();
+
+                if (player == mp) {
+                    player = null;
+                }
+
+                continueOrFinish(isAdhan, startId);
+            });
+
+            currentPlayer.setOnErrorListener((mp, what, extra) -> {
+                mp.release();
+
+                if (player == mp) {
+                    player = null;
+                }
+
+                continueOrFinish(isAdhan, startId);
+                return true;
+            });
+
+            currentPlayer.start();
+
+        } catch (Exception e) {
+            stopPlayer();
+            continueOrFinish(isAdhan, startId);
+        }
+    }
+
+    private void continueOrFinish(boolean wasAdhan, int startId) {
+        if (wasAdhan && playDuaAfterAdhan) {
+            playAudio(duaResource, false, startId);
+        } else {
+            stopPlayer();
+            stopForeground(true);
+            stopSelf(startId);
+        }
+    }
+
+    private void stopPlayer() {
+        if (player != null) {
+            try {
+                player.setOnCompletionListener(null);
+                player.setOnErrorListener(null);
+
+                if (player.isPlaying()) {
+                    player.stop();
+                }
+
+                player.release();
+            } catch (Exception ignored) {}
+
+            player = null;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        stopPlayer();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+}
+`
+);
 
             channel.setDescription("تنبيهات مواقيت الصلاة");
 
