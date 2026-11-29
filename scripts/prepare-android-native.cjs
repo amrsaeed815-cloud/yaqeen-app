@@ -708,21 +708,32 @@ for (const permission of permissions) {
   }
 }
 
+
 // تسجيل مكونات نظام الصلاة
 const components = [
-  '<receiver android:name=".YaqeenAlarmReceiver" android:exported="false" />',
+  '    <receiver android:name=".YaqeenAlarmReceiver" android:exported="false" />',
 
-  '<receiver android:name=".YaqeenBootReceiver" android:enabled="true" android:exported="true">',
-  '    <intent-filter>',
-  '        <action android:name="android.intent.action.BOOT_COMPLETED" />',
-  '        <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />',
-  '    </intent-filter>',
-  '</receiver>',
+  `    <receiver android:name=".YaqeenBootReceiver" android:enabled="true" android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.BOOT_COMPLETED" />
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        </intent-filter>
+    </receiver>`,
 
-  '<service android:name=".YaqeenAdhanService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'
+  '    <service android:name=".YaqeenAdhanService" android:exported="false" android:foregroundServiceType="mediaPlayback" />'
 ];
 
 for (const component of components) {
+  const nameMatch = component.match(/android:name="([^"]+)"/);
+
+  if (nameMatch && !manifest.includes(nameMatch[1])) {
+    manifest = manifest.replace(
+      "</application>",
+      component + "\n</application>"
+    );
+  }
+}
+
 
   const nameMatch = component.match(/android:name="([^"]+)"/);
 
