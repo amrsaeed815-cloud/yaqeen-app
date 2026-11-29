@@ -1,3 +1,4 @@
+
 (function () {
   "use strict";
 
@@ -442,6 +443,8 @@
 
         saveSettings();
         renderPrayerCards();
+        lastNativeScheduleSignature = "";
+        scheduleNativePrayerAlarms();
       };
     }
 
@@ -658,10 +661,12 @@
       "adhanMode",
       "adhanVoice",
       "adhanVolume",
+      "alertEnabled",
       "duaEnabled",
       "duaVolume",
       "timeOffsetMinutes"
     ].includes(key)) {
+      lastNativeScheduleSignature = "";
       scheduleNativePrayerAlarms();
     }
   }
@@ -716,6 +721,7 @@
       );
 
       renderPrayerTimes();
+      lastNativeScheduleSignature = "";
       scheduleNativePrayerAlarms();
 
       setText(
@@ -846,10 +852,7 @@
     const countdownText =
       `${hours} ساعة و ${minutes} دقيقة`;
 
-    // عنصر العد التنازلي في الصفحة الرئيسية
     setText("countdown", countdownText);
-
-    // دعم العنصر الآخر إن كان موجودًا
     setText("next-prayer-countdown", countdownText);
   }
 
@@ -1012,7 +1015,6 @@
     };
 
     try {
-      // استخدام Service Worker إن كان متاحًا
       if ("serviceWorker" in navigator) {
         const registration =
           await navigator.serviceWorker.ready;
@@ -1023,7 +1025,6 @@
         }
       }
 
-      // بديل للمتصفحات التي لا تدعم إشعارات Service Worker
       new Notification(title, options);
 
     } catch (error) {
@@ -1116,7 +1117,6 @@
         (prayerDate.getTime() - now.getTime()) / 60000
       );
 
-      // تنبيه قبل الصلاة بـ 15 دقيقة
       if (difference === 15 && s.alertEnabled) {
         sendOnce(
           prayerKey + "-before",
@@ -1125,7 +1125,6 @@
         );
       }
 
-      // موعد الصلاة
       if (difference === 0) {
         sendOnce(
           prayerKey + "-adhan",
@@ -1181,6 +1180,7 @@
         lastDate = currentDate;
         lastCheckedMinute = "";
         prayerTimes = null;
+        lastNativeScheduleSignature = "";
         loadPrayerTimes();
       }
 
@@ -1191,7 +1191,7 @@
   }
 
   // ==========================================
-  // جدولة الأذان الأصلي في Android
+  // جدولة الأذان والتنبيه الأصلي في Android
   // ==========================================
 
   let nativeScheduleRunning = false;
@@ -1233,19 +1233,17 @@
     return result.data.timings;
   }
 
+  // إنشاء مواعيد التنبيه والأذان لكل يوم
   function buildNativeScheduleForDay(day, timings, schedules) {
     PRAYERS.forEach(prayer => {
       const prayerSettings = settings[prayer.id];
 
-      if (
-        !prayerSettings ||
-        !prayerSettings.adhanEnabled ||
-        prayerSettings.adhanMode !== "auto"
-      ) {
-        return;
-      }
+      if (!prayerSettings) return;
 
-      const rawTime = String(timings[prayer.id] || "").split(" ")[0];
+      const rawTime = String(
+        timings[prayer.id] || ""
+      ).split(" ")[0];
+
       const parts = rawTime.split(":");
       const hour = Number(parts[0]);
       const minute = Number(parts[1]);
@@ -1259,24 +1257,59 @@
         return;
       }
 
-      const date = new Date(day);
-      date.setHours(hour, minute, 0, 0);
-      date.setMinutes(
-        date.getMinutes() + prayerSettings.timeOffsetMinutes
+      const prayerDate = new Date(day);
+      prayerDate.setHours(hour, minute, 0, 0);
+
+      prayerDate.setMinutes(
+        prayerDate.getMinutes() +
+        (Number(prayerSettings.timeOffsetMinutes) || 0)
       );
 
-      if (date.getTime() <= Date.now()) return;
+      // ======================================
+      // تنبيه صوتي قبل الصلاة بـ 15 دقيقة
+      // يعمل حتى لو كان الأذان نفسه غير مفعّل
+      // ======================================
 
-      const voice = ADHANS[prayerSettings.adhanVoice] || ADHANS.rifaat;
+      if (prayerSettings.alertEnabled) {
+        const alertDate = new Date(prayerDate);
 
-      schedules.push({
-        time: date.getTime(),
-        name: prayer.name,
-        sound: voice.file === ADHANS.naqshbandi.file
-          ? "yaqeen_nashqbandi"
-          : "yaqeen_mohamed_refaat",
-        dua: prayerSettings.duaEnabled === true
-      });
+        alertDate.setMinutes(
+          alertDate.getMinutes() - 15
+        );
+
+        if (alertDate.getTime() > Date.now()) {
+          schedules.push({
+            type: "alert",
+            time: alertDate.getTime(),
+            name: prayer.name,
+            sound: "yaqeen_pre_prayer",
+            dua: false
+          });
+        }
+      }
+
+      // ======================================
+      // الأذان في موعد الصلاة
+      // ======================================
+
+      if (
+        prayerSettings.adhanEnabled &&
+        prayerSettings.adhanMode === "auto" &&
+        prayerDate.getTime() > Date.now()
+      ) {
+        const voice =
+          ADHANS[prayerSettings.adhanVoice] || ADHANS.rifaat;
+
+        schedules.push({
+          type: "adhan",
+          time: prayerDate.getTime(),
+          name: prayer.name,
+          sound: voice.file === ADHANS.naqshbandi.file
+            ? "yaqeen_nashqbandi"
+            : "yaqeen_mohamed_refaat",
+          dua: prayerSettings.duaEnabled === true
+        });
+      }
     });
   }
 
@@ -1332,7 +1365,7 @@
     nativeScheduleRunning = true;
 
     try {
-      // نحضر مواقيت 7 أيام كاملة حتى تظل التنبيهات موجودة والتطبيق مغلقًا.
+      // نحضر مواقيت 7 أيام كاملة.
       // إذا فشل تحميل أي يوم، لا نلغي الجدولة القديمة.
       const days = [];
 
@@ -1365,26 +1398,38 @@
       if (result && result.permissionRequired) {
         setText(
           "prayer-notification-status",
-          "يلزم السماح بالتنبيهات الدقيقة من الزر الموجود أعلاه حتى يعمل الأذان والتطبيق مغلق."
+          "يلزم السماح بالتنبيهات الدقيقة من الزر الموجود أعلاه حتى يعمل الأذان والتنبيه والتطبيق مغلق."
         );
         return;
       }
 
       if (result && result.scheduled) {
         lastNativeScheduleSignature = signature;
+
+        const alertCount = schedules.filter(
+          item => item.type === "alert"
+        ).length;
+
+        const adhanCount = schedules.filter(
+          item => item.type === "adhan"
+        ).length;
+
         setText(
           "prayer-notification-status",
-          "تمت جدولة " + (result.count || 0) +
+          "تمت جدولة " + alertCount +
+          " تنبيهًا قبل الصلاة و" + adhanCount +
           " موعد أذان للأيام السبعة القادمة على أندرويد."
         );
       }
 
     } catch (error) {
-      console.error("تعذرت جدولة الأذان على أندرويد:", error);
+      console.error("تعذرت جدولة الصلاة على أندرويد:", error);
+
       setText(
         "prayer-notification-status",
-        "تعذر تحديث جدول الأذان. تأكد من الإنترنت، وستظل الجدولة السابقة كما هي."
+        "تعذر تحديث جدول الصلاة. تأكد من الإنترنت، وستظل الجدولة السابقة كما هي."
       );
+
     } finally {
       nativeScheduleRunning = false;
 
@@ -1417,7 +1462,6 @@
     if (!hasCache) {
       await loadPrayerTimes();
     } else {
-      // تحديث المواقيت من الإنترنت مع الاحتفاظ بالمحفوظ
       loadPrayerTimes();
     }
 
@@ -1427,9 +1471,8 @@
 
     startPrayerTimer();
 
-    // ملاحظة:
-    // المؤقتات وتشغيل الصوت هنا تعمل أثناء تشغيل صفحة التطبيق.
-    // الأذان بعد إغلاق التطبيق يحتاج تكامل Android أصلي.
+    // الأذان والتنبيه بعد إغلاق التطبيق
+    // يعتمدان على نظام Android الأصلي.
   }
 
   if (document.readyState === "loading") {
