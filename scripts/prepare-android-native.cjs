@@ -59,9 +59,9 @@ fs.mkdirSync(RAW, { recursive: true });
 const audioFiles = [
   ["محمد رفعت.mp4", "yaqeen_mohamed_refaat.mp4"],
   ["اذان.mp4", "yaqeen_nashqbandi.mp4"],
-  ["الشعراوي.mp4", "yaqeen_shaarawy.mp4"]
+  ["الشعراوي.mp4", "yaqeen_shaarawy.mp4"],
+  ["yaqeen_pre_prayer.mp3", "yaqeen_pre_prayer.mp3"]
 ];
-
 for (const [source, destination] of audioFiles) {
   const from = path.join(ROOT, "assets", "audio", source);
 
