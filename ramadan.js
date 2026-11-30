@@ -1,48 +1,46 @@
+
 (function () {
   "use strict";
 
   // =========================================
-  // إعدادات رمضان - تطبيق يقين
+  // يَقِين - نظام رمضان
+  // إصلاح الموقع والإمساكية والأصوات والتنبيهات
   // =========================================
 
   const API = "https://api.aladhan.com/v1";
   const METHOD = 5;
 
-  const CACHE_KEY = "yaqeen_ramadan_calendar_v1";
+  const CACHE_KEY = "yaqeen_ramadan_calendar_v2";
   const SETTINGS_KEY = "yaqeen_ramadan_settings_v1";
+
+  const LOCATION_KEY = "yaqeen_prayer_location_v1";
+  const PRAYER_CACHE_KEY = "yaqeen_prayer_times_v3";
+
+  const HIJRI_MONTH = 9;
+  const RAMADAN_YEAR = 2027;
+
+  const AUDIO_BASE = new URL(
+    "./assets/audio/",
+    document.baseURI
+  ).href;
+
+  const IFTAR_FILE = "iftar-cannon.mp3";
+  const IMSAK_FILE = "imsak-cannon.mp3";
 
   const SUHOOR_DEFAULT = 30;
   const IMSAK_DEFAULT = 10;
-
-  const HIJRI_MONTH = 9;
-  const RAMADAN_GREGORIAN_YEAR = 2027;
-
-  const prayerNames = {
-    Fajr: "الفجر",
-    Sunrise: "الشروق",
-    Dhuhr: "الظهر",
-    Asr: "العصر",
-    Maghrib: "المغرب",
-    Isha: "العشاء"
-  };
-
-  // =========================================
-  // حالة التطبيق
-  // =========================================
 
   let location = null;
   let timeZone = null;
 
   let ramadanDays = [];
   let ramadanHijriYear = null;
+  let calendarYear = RAMADAN_YEAR;
 
   let loading = false;
   let countdownTimer = null;
   let notificationTimer = null;
-  let iftarAudioTimer = null;
-
-  const IFTAR_CANNON_FILE = "iftar-cannon.mp3";
-  const IMSAK_CANNON_FILE = "imsak-cannon.mp3";
+  let audioTimer = null;
 
   let ramadanAudioEnabled = false;
   let activeRamadanAudio = null;
@@ -103,6 +101,19 @@
     );
   }
 
+  function gregorianDateToISO(value) {
+    const parts = String(value || "").split("-");
+
+    if (parts.length !== 3) return null;
+
+    // AlAdhan يعيد التاريخ DD-MM-YYYY
+    return (
+      parts[2] + "-" +
+      parts[1] + "-" +
+      parts[0]
+    );
+  }
+
   function dateTime(dateString, timeString) {
     const match = String(timeString || "").match(
       /^(\d{1,2}):(\d{2})/
@@ -111,6 +122,8 @@
     if (!match) return null;
 
     const parts = dateString.split("-").map(Number);
+
+    if (parts.length !== 3) return null;
 
     const target = Date.UTC(
       parts[0],
@@ -204,29 +217,34 @@
   }
 
   // =========================================
-  // حفظ واسترجاع الإعدادات
+  // الإعدادات
   // =========================================
 
   function loadSettings() {
     try {
       const saved = JSON.parse(
-        localStorage.getItem(SETTINGS_KEY)
+        localStorage.getItem(SETTINGS_KEY) || "null"
       );
 
-      if (saved && typeof saved === "object") {
+      if (!saved) return;
+
+      if (saved.suhoorMinutes !== undefined) {
         settings.suhoorMinutes = Math.min(
           120,
           Math.max(5, Number(saved.suhoorMinutes) || SUHOOR_DEFAULT)
         );
+      }
 
+      if (saved.imsakMinutes !== undefined) {
         settings.imsakMinutes = Math.min(
           60,
           Math.max(1, Number(saved.imsakMinutes) || IMSAK_DEFAULT)
         );
-
-        settings.notificationsEnabled =
-          saved.notificationsEnabled === true;
       }
+
+      settings.notificationsEnabled =
+        saved.notificationsEnabled === true;
+
     } catch (error) {
       console.warn("Ramadan settings error:", error);
     }
@@ -248,19 +266,22 @@
   // =========================================
 
   function useCoordinates(latitude, longitude) {
-    location = {
-      latitude: Number(latitude),
-      longitude: Number(longitude)
-    };
+    const lat = Number(latitude);
+    const lon = Number(longitude);
 
     if (
-      !Number.isFinite(location.latitude) ||
-      !Number.isFinite(location.longitude) ||
-      Math.abs(location.latitude) > 90 ||
-      Math.abs(location.longitude) > 180
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lon) > 180
     ) {
       throw new Error("Invalid coordinates");
     }
+
+    location = {
+      latitude: lat,
+      longitude: lon
+    };
 
     timeZone =
       Intl.DateTimeFormat().resolvedOptions().timeZone ||
@@ -269,29 +290,53 @@
 
   function detectLocation() {
     return new Promise(function (resolve, reject) {
+      // أولًا: قراءة الموقع الذي حفظه نظام الصلاة
       try {
-        const saved = JSON.parse(
-          localStorage.getItem("yaqeen_prayer_times_v2")
+        const savedLocation = JSON.parse(
+          localStorage.getItem(LOCATION_KEY) || "null"
         );
 
         if (
-          saved &&
-          saved.location &&
-          Number.isFinite(saved.location.latitude) &&
-          Number.isFinite(saved.location.longitude)
+          savedLocation &&
+          Number.isFinite(Number(savedLocation.latitude)) &&
+          Number.isFinite(Number(savedLocation.longitude))
         ) {
           useCoordinates(
-            saved.location.latitude,
-            saved.location.longitude
+            savedLocation.latitude,
+            savedLocation.longitude
           );
 
           resolve();
           return;
         }
       } catch (error) {
-        console.warn("Prayer location cache error:", error);
+        console.warn("Prayer location error:", error);
       }
 
+      // ثانيًا: قراءة الموقع من مواقيت الصلاة المحفوظة
+      try {
+        const cached = JSON.parse(
+          localStorage.getItem(PRAYER_CACHE_KEY) || "null"
+        );
+
+        if (
+          cached &&
+          Number.isFinite(Number(cached.latitude)) &&
+          Number.isFinite(Number(cached.longitude))
+        ) {
+          useCoordinates(
+            cached.latitude,
+            cached.longitude
+          );
+
+          resolve();
+          return;
+        }
+      } catch (error) {
+        console.warn("Prayer cache location error:", error);
+      }
+
+      // ثالثًا: تحديد الموقع من الهاتف
       if (!navigator.geolocation) {
         reject(new Error("Geolocation unavailable"));
         return;
@@ -316,7 +361,7 @@
         },
 
         {
-          enableHighAccuracy: true,
+          enableHighAccuracy: false,
           timeout: 15000,
           maximumAge: 600000
         }
@@ -325,10 +370,10 @@
   }
 
   // =========================================
-  // الاتصال بواجهة المواقيت
+  // الاتصال بخدمة المواقيت
   // =========================================
 
-   async function requestAPI(url) {
+  async function requestAPI(url) {
     const response = await fetch(url, {
       cache: "no-store"
     });
@@ -339,7 +384,7 @@
 
     const result = await response.json();
 
-    if (result.code !== 200 || !result.data) {
+    if (result.code !== 200 || result.data === undefined) {
       throw new Error("Invalid API response");
     }
 
@@ -347,19 +392,17 @@
   }
 
   function getLocationParams() {
-    const params = new URLSearchParams({
-      latitude: location.latitude,
-      longitude: location.longitude,
+    return new URLSearchParams({
+      latitude: String(location.latitude),
+      longitude: String(location.longitude),
       method: String(METHOD),
       timezonestring: timeZone,
       latitudeAdjustmentMethod: "3"
-    });
-
-    return params.toString();
+    }).toString();
   }
 
   // =========================================
-  // معرفة السنة الهجرية لرمضان
+  // السنة الهجرية
   // =========================================
 
   async function getRamadanHijriYear(year) {
@@ -377,18 +420,19 @@
   }
 
   // =========================================
-  // جلب إمساكية رمضان كاملة
+  // جلب إمساكية رمضان
   // =========================================
 
   async function fetchRamadanCalendar(year) {
     const hijriYear = await getRamadanHijriYear(year);
 
+    // الترتيب الصحيح: الشهر الهجري ثم السنة الهجرية
     const url =
       API +
       "/hijriCalendar/" +
-      hijriYear +
-      "/" +
       HIJRI_MONTH +
+      "/" +
+      hijriYear +
       "?" +
       getLocationParams();
 
@@ -403,21 +447,29 @@
         return (
           item.date &&
           item.date.hijri &&
+          item.date.gregorian &&
           Number(item.date.hijri.month.number) === HIJRI_MONTH &&
           item.timings
         );
       })
       .map(function (item) {
+        const isoDate = gregorianDateToISO(
+          item.date.gregorian.date
+        );
+
+        if (!isoDate) return null;
+
         return {
           hijriDay: Number(item.date.hijri.day),
           hijriDate: item.date.hijri.date,
           gregorianDate: item.date.gregorian.date,
-          date: item.date.gregorian.date.split("-").reverse().join("-"),
+          date: isoDate,
           timings: item.timings
         };
       })
       .filter(function (day) {
         return (
+          day &&
           day.hijriDay >= 1 &&
           day.timings.Fajr &&
           day.timings.Maghrib
@@ -433,12 +485,13 @@
 
     return {
       hijriYear: hijriYear,
+      gregorianYear: year,
       days: days
     };
   }
 
   // =========================================
-  // التخزين المؤقت للإمساكية
+  // التخزين المؤقت
   // =========================================
 
   function saveCalendar() {
@@ -450,18 +503,19 @@
           longitude: location.longitude,
           timeZone: timeZone,
           hijriYear: ramadanHijriYear,
+          gregorianYear: calendarYear,
           days: ramadanDays
         })
       );
     } catch (error) {
-      console.warn("Ramadan cache error:", error);
+      console.warn("Ramadan cache save error:", error);
     }
   }
 
   function loadCalendarCache() {
     try {
       const saved = JSON.parse(
-        localStorage.getItem(CACHE_KEY)
+        localStorage.getItem(CACHE_KEY) || "null"
       );
 
       if (
@@ -469,8 +523,9 @@
         !Array.isArray(saved.days) ||
         saved.days.length < 29 ||
         !saved.hijriYear ||
-        !Number.isFinite(saved.latitude) ||
-        !Number.isFinite(saved.longitude)
+        saved.gregorianYear !== calendarYear ||
+        !Number.isFinite(Number(saved.latitude)) ||
+        !Number.isFinite(Number(saved.longitude))
       ) {
         return false;
       }
@@ -494,20 +549,18 @@
   }
 
   // =========================================
-  // واجهة قسم رمضان
+  // إنشاء الواجهة
   // =========================================
 
   function createInterface() {
     const section = getElement("ramadan");
-
-    if (!section) return;
-
     const calendarCard = getElement("ramadan-calendar");
 
-    if (!calendarCard) return;
+    if (!section || !calendarCard) return;
 
     if (!getElement("ramadan-status")) {
       const status = document.createElement("p");
+
       status.id = "ramadan-status";
       status.className = "ramadan-status";
       status.textContent = "جاري تجهيز إمساكية رمضان...";
@@ -538,11 +591,9 @@
 
         <div style="text-align:center;margin:12px 0">
 
-          <button
-            type="button"
+          <button type="button"
             id="ramadan-enable-iftar-audio"
-            class="feature-card"
-          >
+            class="feature-card">
             🔊 تفعيل صوت المدفعين
           </button>
 
@@ -575,9 +626,8 @@
           </div>
 
           <p id="ramadan-audio-status" style="font-size:13px">
-            فعّل الصوت مرة واحدة، واترك صفحة يقين مفتوحة حتى موعد المدفع
+            فعّل الصوت وجرب المدفع
           </p>
-
         </div>
       `;
 
@@ -623,11 +673,9 @@
 
         <br><br>
 
-        <button
-          type="button"
+        <button type="button"
           id="ramadan-notification-permission"
-          class="feature-card"
-        >
+          class="feature-card">
           🔔 السماح بالإشعارات
         </button>
 
@@ -655,13 +703,12 @@
   }
 
   // =========================================
-  // ربط إعدادات المستخدم
+  // ربط الإعدادات
   // =========================================
 
   function bindSettings() {
     const suhoor = getElement("suhoor-minutes");
     const imsak = getElement("ramadan-imsak-minutes");
-
     const notifications = getElement("ramadan-notifications");
 
     const permissionButton = getElement(
@@ -677,10 +724,7 @@
     if (audioButton && !audioButton.dataset.bound) {
       audioButton.dataset.bound = "true";
 
-      audioButton.addEventListener(
-        "click",
-        enableRamadanAudio
-      );
+      audioButton.addEventListener("click", enableRamadanAudio);
     }
 
     if (previewIftar && !previewIftar.dataset.bound) {
@@ -715,7 +759,7 @@
       });
     }
 
-      if (suhoor && !suhoor.dataset.bound) {
+    if (suhoor && !suhoor.dataset.bound) {
       suhoor.dataset.bound = "true";
 
       suhoor.addEventListener("change", function () {
@@ -822,18 +866,17 @@
 
       <p style="margin-top:12px">
         الإمساك قبل الفجر بـ ${settings.imsakMinutes} دقيقة.
-        مواعيد الإمساكية حسابية وقد تختلف عن إعلان رؤية الهلال المحلي.
+        المواعيد حسابية وقد تختلف عن إعلان رؤية الهلال المحلي.
       </p>
     `;
   }
 
   // =========================================
-  // حساب الحدث القادم
+  // العد التنازلي
   // =========================================
 
   function getUpcomingEvent() {
     const now = new Date();
-
     const events = [];
 
     ramadanDays.forEach(function (day) {
@@ -870,7 +913,6 @@
     if (!ramadanDays.length) return;
 
     const now = new Date();
-
     const firstDay = ramadanDays[0];
 
     const firstFajr = dateTime(
@@ -907,12 +949,12 @@
       return;
     }
 
-    const difference = event.time.getTime() - now.getTime();
-
     if (title) title.textContent = event.title;
 
     if (timer) {
-      timer.textContent = formatDuration(difference);
+      timer.textContent = formatDuration(
+        event.time.getTime() - now.getTime()
+      );
     }
 
     if (description) {
@@ -921,7 +963,7 @@
   }
 
   // =========================================
-  // أصوات مدفع الإفطار ومدفع الإمساك
+  // الصوت
   // =========================================
 
   function setAudioStatus(message) {
@@ -932,25 +974,18 @@
     }
   }
 
-  // إيقاف صوت محدد أو إيقاف الصوت الحالي بالكامل
-
   function stopRamadanAudio(type) {
     if (!activeRamadanAudio) {
       setAudioStatus("لا يوجد صوت يعمل حاليًا.");
       return;
     }
 
-    // منع زر الإفطار من إيقاف الإمساك والعكس
-    if (
-      type &&
-      activeRamadanAudioType !== type
-    ) {
+    if (type && activeRamadanAudioType !== type) {
       setAudioStatus(
         type === "iftar"
           ? "لا يوجد صوت مدفع إفطار يعمل حاليًا."
           : "لا يوجد صوت مدفع إمساك يعمل حاليًا."
       );
-
       return;
     }
 
@@ -958,37 +993,29 @@
       activeRamadanAudio.pause();
       activeRamadanAudio.currentTime = 0;
     } catch (error) {
-      console.warn("Ramadan audio stop error:", error);
+      console.warn("Audio stop error:", error);
     }
 
     activeRamadanAudio = null;
     activeRamadanAudioType = null;
 
-    setAudioStatus(
-      type === "imsak"
-        ? "تم إيقاف مدفع الإمساك."
-        : type === "iftar"
-          ? "تم إيقاف مدفع الإفطار."
-          : "تم إيقاف الصوت."
-    );
+    setAudioStatus("تم إيقاف الصوت.");
   }
 
-  // تشغيل صوت المدفع
-
   async function playRamadanAudio(type, automatic) {
-    const file =
-      type === "imsak"
-        ? IMSAK_CANNON_FILE
-        : IFTAR_CANNON_FILE;
+    const file = type === "imsak"
+      ? IMSAK_FILE
+      : IFTAR_FILE;
 
-    const title =
-      type === "imsak"
-        ? "مدفع الإمساك"
-        : "مدفع الإفطار";
+    const title = type === "imsak"
+      ? "مدفع الإمساك"
+      : "مدفع الإفطار";
 
     stopRamadanAudio();
 
-    const audio = new Audio(file);
+    const audio = new Audio(
+      new URL(encodeURIComponent(file), AUDIO_BASE).href
+    );
 
     audio.preload = "auto";
     audio.volume = 1;
@@ -1000,10 +1027,7 @@
       if (activeRamadanAudio === audio) {
         activeRamadanAudio = null;
         activeRamadanAudioType = null;
-
-        setAudioStatus(
-          "انتهى " + title + " والحمد لله."
-        );
+        setAudioStatus("انتهى " + title + ".");
       }
     }, { once: true });
 
@@ -1014,8 +1038,8 @@
       }
 
       setAudioStatus(
-        "تعذر تشغيل الملف " + file +
-        ". تأكد أن الملف موجود بجوار ramadan.js."
+        "تعذر تشغيل " + file +
+        ". تأكد من وجوده داخل assets/audio."
       );
     }, { once: true });
 
@@ -1023,14 +1047,14 @@
       await audio.play();
 
       setAudioStatus(
-        (automatic ? "بدأ تلقائيًا: " : "يتم تشغيل معاينة: ") +
+        (automatic ? "بدأ تلقائيًا: " : "معاينة: ") +
         title + " 🔊"
       );
 
       return true;
 
     } catch (error) {
-      console.warn("Ramadan audio playback error:", error);
+      console.warn("Audio playback error:", error);
 
       if (activeRamadanAudio === audio) {
         activeRamadanAudio = null;
@@ -1038,14 +1062,12 @@
       }
 
       setAudioStatus(
-        "المتصفح منع تشغيل الصوت. اضغط زر تفعيل الصوت ثم جرّب المعاينة."
+        "تعذر التشغيل. اضغط تفعيل الصوت ثم جرّب المعاينة."
       );
 
       return false;
     }
   }
-
-  // تفعيل أصوات المدفعين
 
   function enableRamadanAudio() {
     ramadanAudioEnabled = true;
@@ -1057,22 +1079,26 @@
     }
 
     setAudioStatus(
-      "تم تفعيل الصوت. اترك صفحة يقين مفتوحة حتى موعد الإفطار أو الإمساك."
+      "تم تفعيل نظام المدفعين. يجب إبقاء صفحة يقين مفتوحة للسماح بالتشغيل التلقائي."
     );
+
+    checkRamadanAudio();
   }
 
-  // فحص مواعيد تشغيل المدافع تلقائيًا
+  // =========================================
+  // فحص مواعيد المدفعين
+  // =========================================
 
   function checkRamadanAudio() {
     if (!ramadanAudioEnabled || !ramadanDays.length) return;
 
     const now = Date.now();
 
-    ramadanDays.forEach(function (day) {
+    for (const day of ramadanDays) {
       const fajr = dateTime(day.date, day.timings.Fajr);
       const maghrib = dateTime(day.date, day.timings.Maghrib);
 
-      if (!fajr || !maghrib) return;
+      if (!fajr || !maghrib) continue;
 
       const events = [
         {
@@ -1087,7 +1113,7 @@
         }
       ];
 
-      events.forEach(function (event) {
+      for (const event of events) {
         if (activeRamadanAudio) return;
 
         let alreadyPlayed = false;
@@ -1096,30 +1122,32 @@
           alreadyPlayed =
             localStorage.getItem(event.key) === "done";
         } catch (error) {
-          console.warn("Ramadan audio storage read error:", error);
+          console.warn(error);
         }
-
-        // التشغيل خلال أول دقيقة بعد الموعد فقط
 
         if (
           !alreadyPlayed &&
           now >= event.time &&
           now < event.time + 60000
         ) {
-          try {
-            localStorage.setItem(event.key, "done");
-          } catch (error) {
-            console.warn("Ramadan audio storage write error:", error);
-          }
+          playRamadanAudio(event.type, true).then(function (success) {
+            if (success) {
+              try {
+                localStorage.setItem(event.key, "done");
+              } catch (error) {
+                console.warn("Audio storage error:", error);
+              }
+            }
+          });
 
-          playRamadanAudio(event.type, true);
+          return;
         }
-      });
-    });
+      }
+    }
   }
 
-   // =========================================
-  // تنبيهات المتصفح
+  // =========================================
+  // الإشعارات
   // =========================================
 
   async function requestNotifications() {
@@ -1127,7 +1155,7 @@
 
     if (!("Notification" in window)) {
       if (status) {
-        status.textContent = "المتصفح لا يدعم الإشعارات";
+        status.textContent = "المتصفح لا يدعم الإشعارات.";
       }
       return;
     }
@@ -1140,21 +1168,19 @@
 
         const checkbox = getElement("ramadan-notifications");
 
-        if (checkbox) {
-          checkbox.checked = true;
-        }
+        if (checkbox) checkbox.checked = true;
 
         saveSettings();
 
         if (status) {
-          status.textContent = "تم السماح بإشعارات رمضان";
+          status.textContent = "تم السماح بإشعارات رمضان.";
         }
 
         updateNotificationStatus();
 
       } else {
         if (status) {
-          status.textContent = "لم يتم السماح بالإشعارات";
+          status.textContent = "لم يتم السماح بالإشعارات.";
         }
       }
 
@@ -1169,23 +1195,21 @@
     if (!status) return;
 
     if (!("Notification" in window)) {
-      status.textContent =
-        "الإشعارات غير مدعومة في هذا المتصفح";
+      status.textContent = "الإشعارات غير مدعومة.";
       return;
     }
 
     if (Notification.permission !== "granted") {
-      status.textContent =
-        "اضغط السماح بالإشعارات لتفعيل التنبيهات";
+      status.textContent = "اضغط السماح بالإشعارات لتفعيل التنبيهات.";
       return;
     }
 
     status.textContent = settings.notificationsEnabled
-      ? "إشعارات رمضان مفعّلة"
-      : "الإشعارات مسموح بها لكنها متوقفة";
+      ? "إشعارات رمضان مفعّلة."
+      : "الإشعارات مسموح بها لكنها متوقفة.";
   }
 
-  function sendNotification(title, body, key) {
+  async function sendNotification(title, body, key) {
     if (
       !settings.notificationsEnabled ||
       !("Notification" in window) ||
@@ -1199,16 +1223,28 @@
     notifiedEvents.add(key);
 
     try {
-      const notification = new Notification(title, {
+      const options = {
         body: body,
-        icon: "icons/icon-192.png",
-        tag: key
-      });
-
-      notification.onclick = function () {
-        window.focus();
-        notification.close();
+        icon: "./assets/icon-512 (1).png",
+        tag: key,
+        dir: "rtl",
+        lang: "ar"
       };
+
+      if ("serviceWorker" in navigator) {
+        try {
+          const registration = await navigator.serviceWorker.ready;
+
+          if (registration && registration.showNotification) {
+            await registration.showNotification(title, options);
+            return;
+          }
+        } catch (error) {
+          console.warn("Service worker notification error:", error);
+        }
+      }
+
+      new Notification(title, options);
 
     } catch (error) {
       console.warn("Notification error:", error);
@@ -1226,11 +1262,6 @@
 
       if (!fajr || !maghrib) return;
 
-      const fajrKey = day.date + "-fajr";
-      const imsakKey = day.date + "-imsak";
-      const suhoorKey = day.date + "-suhoor";
-      const iftarKey = day.date + "-iftar";
-
       const imsakTime = new Date(
         fajr.getTime() - settings.imsakMinutes * 60000
       );
@@ -1239,54 +1270,50 @@
         fajr.getTime() - settings.suhoorMinutes * 60000
       );
 
-      if (
-        now >= suhoorTime &&
-        now < new Date(suhoorTime.getTime() + 60000)
-      ) {
-        sendNotification(
-          "🍲 تذكير السحور",
-          "اقترب موعد الفجر. لا تنسَ السحور.",
-          suhoorKey
-        );
-      }
+      const events = [
+        {
+          time: suhoorTime,
+          key: day.date + "-suhoor",
+          title: "🍲 تذكير السحور",
+          body: "اقترب موعد الفجر. لا تنسَ السحور."
+        },
+        {
+          time: imsakTime,
+          key: day.date + "-imsak",
+          title: "🌙 موعد الإمساك",
+          body: "حان موعد الإمساك قبل الفجر."
+        },
+        {
+          time: fajr,
+          key: day.date + "-fajr",
+          title: "🕌 أذان الفجر",
+          body: "حان وقت صلاة الفجر."
+        },
+        {
+          time: maghrib,
+          key: day.date + "-iftar",
+          title: "💥 مدفع الإفطار",
+          body: "حان موعد أذان المغرب والإفطار."
+        }
+      ];
 
-      if (
-        now >= imsakTime &&
-        now < new Date(imsakTime.getTime() + 60000)
-      ) {
-        sendNotification(
-          "🌙 موعد الإمساك",
-          "حان موعد الإمساك قبل الفجر.",
-          imsakKey
-        );
-      }
-
-      if (
-        now >= fajr &&
-        now < new Date(fajr.getTime() + 60000)
-      ) {
-        sendNotification(
-          "🕌 أذان الفجر",
-          "حان وقت صلاة الفجر.",
-          fajrKey
-        );
-      }
-
-      if (
-        now >= maghrib &&
-        now < new Date(maghrib.getTime() + 60000)
-      ) {
-        sendNotification(
-          "💥 مدفع الإفطار",
-          "حان موعد أذان المغرب والإفطار. تقبل الله صيامكم.",
-          iftarKey
-        );
-      }
+      events.forEach(function (event) {
+        if (
+          now >= event.time &&
+          now < new Date(event.time.getTime() + 60000)
+        ) {
+          sendNotification(
+            event.title,
+            event.body,
+            event.key
+          );
+        }
+      });
     });
 
-    const today = getLocalDate(now);
-
     if (notifiedEvents.size > 100) {
+      const today = getLocalDate(now);
+
       notifiedEvents = new Set(
         Array.from(notifiedEvents).filter(function (key) {
           return key.startsWith(today);
@@ -1296,43 +1323,33 @@
   }
 
   // =========================================
-  // تشغيل العدادات والتنبيهات
+  // تشغيل المؤقتات
   // =========================================
 
   function startTimers() {
-    if (countdownTimer) {
-      clearInterval(countdownTimer);
-    }
-
-    if (notificationTimer) {
-      clearInterval(notificationTimer);
-    }
-
-    if (iftarAudioTimer) {
-      clearInterval(iftarAudioTimer);
-    }
+    if (countdownTimer) clearInterval(countdownTimer);
+    if (notificationTimer) clearInterval(notificationTimer);
+    if (audioTimer) clearInterval(audioTimer);
 
     updateCountdown();
+    checkNotifications();
+    checkRamadanAudio();
 
     countdownTimer = setInterval(function () {
       updateCountdown();
     }, 1000);
 
-    checkNotifications();
-
     notificationTimer = setInterval(function () {
       checkNotifications();
     }, 15000);
 
-    checkRamadanAudio();
-
-    iftarAudioTimer = setInterval(function () {
+    audioTimer = setInterval(function () {
       checkRamadanAudio();
     }, 1000);
   }
 
   // =========================================
-  // تحديث الإمساكية عند العودة للتطبيق
+  // العودة للتطبيق
   // =========================================
 
   document.addEventListener("visibilitychange", function () {
@@ -1350,7 +1367,7 @@
   });
 
   // =========================================
-  // تحميل رمضان
+  // تحميل النظام
   // =========================================
 
   async function init() {
@@ -1358,11 +1375,11 @@
 
     loading = true;
 
-    const status = getElement("ramadan-status");
-
     try {
       loadSettings();
       createInterface();
+
+      const status = getElement("ramadan-status");
 
       if (status) {
         status.textContent = "جاري تحديد موقعك...";
@@ -1374,23 +1391,22 @@
         status.textContent = "جاري تحميل إمساكية رمضان...";
       }
 
+      const today = getLocalDate(new Date());
+
+      calendarYear = RAMADAN_YEAR;
+
       let hasCache = loadCalendarCache();
 
       if (!hasCache) {
-        const currentYear = new Date().getFullYear();
+        let result = await fetchRamadanCalendar(calendarYear);
 
-        let result = await fetchRamadanCalendar(
-          RAMADAN_GREGORIAN_YEAR
-        );
+        if (
+          result.days[0] &&
+          result.days[0].date < today
+        ) {
+          calendarYear = new Date().getFullYear() + 1;
 
-        const today = getLocalDate(new Date());
-
-        const firstDay = result.days[0];
-
-        if (firstDay && firstDay.date < today) {
-          result = await fetchRamadanCalendar(
-            currentYear + 1
-          );
+          result = await fetchRamadanCalendar(calendarYear);
         }
 
         ramadanHijriYear = result.hijriYear;
@@ -1407,14 +1423,22 @@
           "تم تحميل إمساكية رمضان حسب موقعك بنجاح 🌙";
       }
 
-      console.log("Ramadan loaded:", ramadanDays.length);
+      console.log(
+        "Yaqeen Ramadan loaded:",
+        ramadanDays.length,
+        "days",
+        "Hijri year:",
+        ramadanHijriYear
+      );
 
     } catch (error) {
-      console.error("Ramadan error:", error);
+      console.error("Ramadan initialization error:", error);
+
+      const status = getElement("ramadan-status");
 
       if (status) {
         status.textContent =
-          "تعذر تحميل إمساكية رمضان. تحقق من إذن الموقع والإنترنت ثم أعد تحميل الصفحة.";
+          "تعذر تحميل الإمساكية. تحقق من الإنترنت والموقع ثم أعد المحاولة.";
       }
 
       const calendar = getElement("ramadan-calendar");
@@ -1430,7 +1454,7 @@
   }
 
   // =========================================
-  // تشغيل الملف
+  // بدء التشغيل
   // =========================================
 
   function boot() {
@@ -1439,7 +1463,9 @@
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", boot);
+    document.addEventListener("DOMContentLoaded", boot, {
+      once: true
+    });
   } else {
     boot();
   }
