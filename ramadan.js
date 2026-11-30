@@ -429,10 +429,10 @@
     // الترتيب الصحيح: الشهر الهجري ثم السنة الهجرية
     const url =
       API +
-      "/hijriCalendar/" +
-      HIJRI_MONTH +
-      "/" +
-      hijriYear +
+     "/hijriCalendar/" +
+hijriYear +
+"/" +
+HIJRI_MONTH +
       "?" +
       getLocationParams();
 
