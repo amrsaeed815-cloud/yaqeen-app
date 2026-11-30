@@ -427,15 +427,14 @@
     const hijriYear = await getRamadanHijriYear(year);
 
     // الترتيب الصحيح: الشهر الهجري ثم السنة الهجرية
-    const url =
-      API +
-     "/hijriCalendar/" +
-hijriYear +
-"/" +
-HIJRI_MONTH +
-      "?" +
-      getLocationParams();
-
+ const url =
+  API +
+  "/hijriCalendar/" +
+  HIJRI_MONTH +
+  "/" +
+  hijriYear +
+  "?" +
+  getLocationParams();
     const data = await requestAPI(url);
 
     if (!Array.isArray(data) || !data.length) {
