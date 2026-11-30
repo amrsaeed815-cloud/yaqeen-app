@@ -1,9 +1,11 @@
+
 (function () {
   "use strict";
 
+  // =========================================
   // يَقِين - نظام رمضان
-  // الإمساكية تعمل دون إنترنت بعد أول تحميل ناجح.
-  // الصوت التلقائي يعمل أثناء تشغيل التطبيق بعد تفعيله.
+  // الإمساكية والعداد والمدفعان والإشعارات
+  // =========================================
 
   const API = "https://api.aladhan.com/v1";
   const METHOD = 5;
@@ -33,20 +35,20 @@
 
   let ramadanDays = [];
   let ramadanHijriYear = null;
-
-  // يبدأ بالسنة الميلادية الحالية، ثم يحدد رمضان القادم أو الجاري.
   let calendarYear = new Date().getFullYear();
 
   let loading = false;
 
   let notificationTimer = null;
   let audioTimer = null;
+  let countdownTimer = null;
 
   let ramadanAudioEnabled = false;
   let activeAudio = null;
   let activeAudioType = null;
 
-  let notifiedEvents = new Set();
+  const audioAttempted = new Set();
+  const notifiedEvents = new Set();
 
   let settings = {
     suhoorMinutes: SUHOOR_DEFAULT,
@@ -56,6 +58,10 @@
 
   const $ = id => document.getElementById(id);
   const pad = n => String(n).padStart(2, "0");
+
+  // =========================================
+  // أدوات التاريخ والوقت
+  // =========================================
 
   function escapeHTML(value) {
     return String(value).replace(/[&<>"']/g, ch => ({
@@ -177,6 +183,10 @@
     }).format(date);
   }
 
+  // =========================================
+  // الإعدادات
+  // =========================================
+
   function loadSettings() {
     try {
       const saved = JSON.parse(
@@ -223,7 +233,12 @@
       console.warn("Ramadan settings save:", error);
     }
   }
-    function setCoordinates(lat, lon, zone) {
+
+  // =========================================
+  // الموقع الجغرافي
+  // =========================================
+
+  function setCoordinates(lat, lon, zone) {
     const latitude = Number(lat);
     const longitude = Number(lon);
 
@@ -290,6 +305,10 @@
 
     return false;
   }
+
+  // =========================================
+  // حفظ الإمساكية واسترجاعها
+  // =========================================
 
   function loadCalendarCacheAnyLocation() {
     try {
@@ -380,6 +399,10 @@
     }
   }
 
+  // =========================================
+  // الاتصال بخدمة المواقيت
+  // =========================================
+
   async function requestAPI(url) {
     const response = await fetch(url, {
       cache: "no-store"
@@ -465,16 +488,66 @@
     };
   }
 
+  // =========================================
+  // إنشاء واجهة رمضان
+  // =========================================
+
   function createInterface() {
     const section = $("ramadan");
     const calendar = $("ramadan-calendar");
 
     if (!section || !calendar) return;
 
-    const oldCountdown = $("ramadan-countdown");
+    // إنشاء العداد أو استخدام الموجود.
+    // لا نحذف العداد القديم.
 
-    if (oldCountdown) {
-      oldCountdown.remove();
+    let countdown = $("ramadan-countdown");
+
+    if (!countdown) {
+      countdown = document.createElement("div");
+
+      countdown.id = "ramadan-countdown";
+      countdown.className = "content-card";
+
+      countdown.innerHTML = `
+        <h3 style="text-align:center">
+          ⏳ العد التنازلي لرمضان
+        </h3>
+
+        <p
+          id="ramadan-countdown-title"
+          style="text-align:center;font-weight:bold"
+        >
+          جاري حساب الموعد القادم...
+        </p>
+
+        <div
+          id="ramadan-countdown-time"
+          style="
+            text-align:center;
+            font-size:30px;
+            font-weight:bold;
+            color:#E5B85C;
+            direction:ltr;
+            padding:10px
+          "
+        >
+          --:--:--
+        </div>
+
+        <p
+          id="ramadan-countdown-date"
+          style="text-align:center;font-size:13px"
+        ></p>
+      `;
+    }
+
+    // إصلاح مكان ظهور العداد: قبل جدول الإمساكية مباشرة.
+    if (calendar.parentElement) {
+      calendar.parentElement.insertBefore(
+        countdown,
+        calendar
+      );
     }
 
     const parent = calendar.parentElement || section;
@@ -486,7 +559,7 @@
       status.className = "ramadan-status";
       status.textContent = "جاري تجهيز الإمساكية...";
 
-      parent.insertBefore(status, calendar);
+      parent.insertBefore(status, countdown);
     }
 
     if (!$("ramadan-cannons")) {
@@ -618,7 +691,12 @@
 
     bindSettings();
   }
-    function bindOnce(id, event, handler) {
+
+  // =========================================
+  // ربط الأزرار
+  // =========================================
+
+  function bindOnce(id, event, handler) {
     const element = $(id);
 
     if (!element || element.dataset.bound === "true") {
@@ -707,6 +785,7 @@
 
         saveSettings();
         renderCalendar();
+        updateCountdown();
       }
     );
 
@@ -735,6 +814,10 @@
       audioButton.textContent = "✅ صوت المدفعين مفعّل";
     }
   }
+
+  // =========================================
+  // عرض الإمساكية
+  // =========================================
 
   function renderCalendar() {
     const container = $("ramadan-calendar");
@@ -826,7 +909,114 @@
         المواعيد حسابية وقد تختلف عن إعلان رؤية الهلال المحلي.
       </p>
     `;
+
+    updateCountdown();
   }
+
+  // =========================================
+  // العداد التنازلي
+  // =========================================
+
+  function getNextRamadanEvent() {
+    if (!ramadanDays.length) return null;
+
+    const now = Date.now();
+    const events = [];
+
+    ramadanDays.forEach(day => {
+      const fajr = dateTime(
+        day.date,
+        day.timings.Fajr
+      );
+
+      const maghrib = dateTime(
+        day.date,
+        day.timings.Maghrib
+      );
+
+      if (fajr) {
+        const imsak = new Date(
+          fajr.getTime() -
+          settings.imsakMinutes * 60000
+        );
+
+        events.push({
+          title: "موعد الإمساك",
+          date: day.date,
+          time: imsak.getTime(),
+          type: "imsak"
+        });
+      }
+
+      if (maghrib) {
+        events.push({
+          title: "موعد الإفطار",
+          date: day.date,
+          time: maghrib.getTime(),
+          type: "iftar"
+        });
+      }
+    });
+
+    events.sort((a, b) => a.time - b.time);
+
+    return events.find(event => event.time > now) || null;
+  }
+
+  function updateCountdown() {
+    const title = $("ramadan-countdown-title");
+    const timeElement = $("ramadan-countdown-time");
+    const dateElement = $("ramadan-countdown-date");
+
+    if (!title || !timeElement || !dateElement) return;
+
+    if (!ramadanDays.length) {
+      title.textContent = "في انتظار تحميل الإمساكية";
+      timeElement.textContent = "--:--:--";
+      dateElement.textContent = "";
+      return;
+    }
+
+    const event = getNextRamadanEvent();
+
+    if (!event) {
+      title.textContent = "انتهت مواعيد رمضان في الإمساكية";
+      timeElement.textContent = "🌙";
+      dateElement.textContent = "تقبل الله منا ومنكم صالح الأعمال";
+      return;
+    }
+
+    const remaining = Math.max(
+      0,
+      event.time - Date.now()
+    );
+
+    const totalSeconds = Math.floor(remaining / 1000);
+
+    const days = Math.floor(totalSeconds / 86400);
+    const hours = Math.floor((totalSeconds % 86400) / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+
+    title.textContent = event.title;
+
+    if (remaining <= 1000) {
+      timeElement.textContent = "حان الموعد الآن";
+    } else if (days > 0) {
+      timeElement.textContent =
+        `${days} يوم · ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+    } else {
+      timeElement.textContent =
+        `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+    }
+
+    dateElement.textContent =
+      "التاريخ: " + event.date;
+  }
+
+  // =========================================
+  // نظام صوت المدفعين
+  // =========================================
 
   function setAudioStatus(message) {
     const status = $("ramadan-audio-status");
@@ -935,8 +1125,10 @@
     }
   }
 
-  // زر التفعيل يشغّل تجربة حقيقية داخل ضغطة المستخدم.
-  // لا نحفظ التفعيل إلا بعد نجاح تشغيل الصوت.
+  // =========================================
+  // تفعيل صوت المدفعين
+  // =========================================
+
   async function enableRamadanAudio() {
     const button = $("ramadan-enable-iftar-audio");
 
@@ -978,7 +1170,12 @@
 
     checkRamadanAudio();
   }
-    function checkRamadanAudio() {
+
+  // =========================================
+  // فحص مواعيد المدفعين
+  // =========================================
+
+  function checkRamadanAudio() {
     if (
       !ramadanAudioEnabled ||
       !ramadanDays.length ||
@@ -1029,9 +1226,13 @@
 
         if (
           !done &&
+          !audioAttempted.has(event.key) &&
           now >= event.time &&
-          now < event.time + 60000
+          now < event.time + 120000
         ) {
+          // منع تكرار المحاولة كل ثانية.
+          audioAttempted.add(event.key);
+
           playRamadanAudio(event.type, true).then(success => {
             if (success) {
               try {
@@ -1045,6 +1246,10 @@
       }
     }
   }
+
+  // =========================================
+  // الإشعارات
+  // =========================================
 
   async function requestNotifications() {
     const status = $("ramadan-notification-status");
@@ -1215,6 +1420,10 @@
     });
   }
 
+  // =========================================
+  // تشغيل العدادات والمؤقتات
+  // =========================================
+
   function startTimers() {
     if (notificationTimer) {
       clearInterval(notificationTimer);
@@ -1224,8 +1433,13 @@
       clearInterval(audioTimer);
     }
 
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+    }
+
     checkNotifications();
     checkRamadanAudio();
+    updateCountdown();
 
     notificationTimer = setInterval(
       checkNotifications,
@@ -1236,15 +1450,22 @@
       checkRamadanAudio,
       1000
     );
+
+    countdownTimer = setInterval(
+      updateCountdown,
+      1000
+    );
   }
+
+  // =========================================
+  // تحديد الموقع
+  // =========================================
 
   async function detectLocationOrUseCache() {
     if (readSavedLocation()) {
       return true;
     }
 
-    // لو الإمساكية المحفوظة تحتوي على موقع صالح،
-    // نستخدمه بدل طلب الموقع مرة أخرى.
     if (locationData) {
       return true;
     }
@@ -1274,6 +1495,10 @@
     return false;
   }
 
+  // =========================================
+  // تشغيل نظام رمضان
+  // =========================================
+
   async function init() {
     if (loading) return;
 
@@ -1286,6 +1511,7 @@
 
     try {
       // فتح الإمساكية المحفوظة أولًا.
+
       if (loadCalendarCacheAnyLocation()) {
         renderCalendar();
         bindSettings();
@@ -1313,7 +1539,6 @@
         throw new Error("تعذر تحديد الموقع");
       }
 
-      // نبدأ بالسنة الحالية بدل تثبيت 2027.
       calendarYear = new Date().getFullYear();
 
       const today = getLocalDate(new Date());
@@ -1334,8 +1559,6 @@
         targetYear
       );
 
-      // الانتقال للسنة التالية فقط إذا انتهى رمضان
-      // بالكامل، وليس لمجرد أن أول يوم قد مضى.
       const lastDay = result.days[result.days.length - 1];
 
       if (lastDay && lastDay.date < today) {
@@ -1385,12 +1608,17 @@
     }
   }
 
+  // =========================================
+  // متابعة التطبيق عند العودة من الخلفية
+  // =========================================
+
   document.addEventListener(
     "visibilitychange",
     () => {
       if (!document.hidden) {
         checkNotifications();
         checkRamadanAudio();
+        updateCountdown();
       }
     }
   );
@@ -1403,6 +1631,10 @@
       }
     }
   );
+
+  // =========================================
+  // بدء التشغيل
+  // =========================================
 
   function boot() {
     loadSettings();
