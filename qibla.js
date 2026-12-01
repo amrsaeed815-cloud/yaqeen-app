@@ -1,4 +1,3 @@
-
 (function () {
   "use strict";
 
@@ -14,6 +13,10 @@
   let qiblaBearing = null;
   let deviceHeading = null;
   let orientationStarted = false;
+  let compassActive = false;
+  let needleRotation = 0;
+  let dialRotation = 0;
+  let wasAligned = false;
 
   let locationButton;
   let compassButton;
@@ -48,6 +51,42 @@
 
   function normalizeAngle(angle) {
     return ((angle % 360) + 360) % 360;
+  }
+
+  // أقصر فرق بين زاويتين (يمنع اللفّة العكسية)
+  function smoothAngle(current, target) {
+    const delta = normalizeAngle(target - current + 180) - 180;
+    return current + delta;
+  }
+
+  // تنعيم القراءات
+  function smoothHeading(newHeading) {
+    if (deviceHeading === null) return newHeading;
+    const diff = normalizeAngle(newHeading - deviceHeading + 180) - 180;
+    return normalizeAngle(deviceHeading + diff * 0.2);
+  }
+
+  // اتجاه الجهاز مع تعويض الميلان
+  function tiltCompensatedHeading(alpha, beta, gamma) {
+    const r = Math.PI / 180;
+    const x = beta * r;
+    const y = gamma * r;
+    const z = alpha * r;
+
+    const cY = Math.cos(y), cZ = Math.cos(z);
+    const sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
+
+    const Vx = -cZ * sY - sZ * sX * cY;
+    const Vy = -sZ * sY + cZ * sX * cY;
+
+    let heading = Math.atan(Vx / Vy);
+    if (Vy < 0) {
+      heading += Math.PI;
+    } else if (Vx < 0) {
+      heading += 2 * Math.PI;
+    }
+
+    return heading * 180 / Math.PI;
   }
 
   function getDirection(degrees) {
@@ -100,6 +139,7 @@
         box-shadow:
           0 0 25px rgba(23,141,112,.22),
           inset 0 0 20px rgba(214,181,109,.12);
+        transition: border-color .3s ease, box-shadow .3s ease;
       }
 
       .qibla-compass-dial {
@@ -348,27 +388,41 @@
     if (qiblaBearing === null) return;
 
     if (deviceHeading === null) {
-      needleElement.style.transform =
-        "rotate(" + qiblaBearing + "deg)";
+      needleRotation = smoothAngle(needleRotation, qiblaBearing);
+      dialRotation = smoothAngle(dialRotation, 0);
 
-      dialElement.style.transform = "rotate(0deg)";
+      needleElement.style.transform = "rotate(" + needleRotation + "deg)";
+      dialElement.style.transform = "rotate(" + dialRotation + "deg)";
       headingElement.textContent = "غير متاح";
       return;
     }
 
-    const relativeAngle = normalizeAngle(
-      qiblaBearing - deviceHeading
-    );
+    const relativeAngle = normalizeAngle(qiblaBearing - deviceHeading);
 
-    needleElement.style.transform =
-      "rotate(" + relativeAngle + "deg)";
+    needleRotation = smoothAngle(needleRotation, relativeAngle);
+    dialRotation = smoothAngle(dialRotation, -deviceHeading);
 
-    dialElement.style.transform =
-      "rotate(" + (-deviceHeading) + "deg)";
+    needleElement.style.transform = "rotate(" + needleRotation + "deg)";
+    dialElement.style.transform = "rotate(" + dialRotation + "deg)";
 
     headingElement.textContent =
-      deviceHeading.toFixed(0) + "° - " +
-      getDirection(deviceHeading);
+      deviceHeading.toFixed(0) + "° - " + getDirection(deviceHeading);
+
+    // تنبيه عند مواجهة القبلة (±3 درجات)
+    const diff = Math.min(relativeAngle, 360 - relativeAngle);
+    const aligned = diff <= 3;
+    const compassBox = needleElement.parentElement;
+
+    compassBox.style.borderColor = aligned ? "#23b491" : "#b99a4c";
+    compassBox.style.boxShadow = aligned
+      ? "0 0 35px rgba(35,180,145,.7), inset 0 0 20px rgba(214,181,109,.12)"
+      : "";
+
+    if (aligned && !wasAligned) {
+      statusElement.textContent = "أنت الآن في اتجاه القبلة ✅";
+      if (navigator.vibrate) navigator.vibrate(60);
+    }
+    wasAligned = aligned;
   }
 
   // ==========================================
@@ -390,29 +444,36 @@
   }
 
   function handleOrientation(event) {
-    // أجهزة iPhone وبعض أجهزة Apple
-    if (typeof event.webkitCompassHeading === "number") {
-      deviceHeading = normalizeAngle(
-        event.webkitCompassHeading
-      );
+    let heading;
 
-    // الأجهزة التي توفر اتجاه الشمال الحقيقي
+    // iPhone
+    if (typeof event.webkitCompassHeading === "number") {
+      heading = event.webkitCompassHeading;
+
+    // Android: اتجاه مطلق نحو الشمال
     } else if (
-      event.absolute === true &&
-      typeof event.alpha === "number"
+      typeof event.alpha === "number" &&
+      typeof event.beta === "number" &&
+      typeof event.gamma === "number" &&
+      (event.absolute === true ||
+        event.type === "deviceorientationabsolute")
     ) {
-      deviceHeading = normalizeAngle(
-        360 - event.alpha + getScreenAngle()
-      );
+      heading =
+        tiltCompensatedHeading(event.alpha, event.beta, event.gamma) +
+        getScreenAngle();
 
     } else {
       return;
     }
 
+    deviceHeading = smoothHeading(normalizeAngle(heading));
     updateCompass();
 
-    statusElement.textContent =
-      "البوصلة تعمل. حرّك هاتفك لمعرفة اتجاه القبلة 🧭";
+    if (!compassActive) {
+      compassActive = true;
+      statusElement.textContent =
+        "البوصلة تعمل. حرّك هاتفك لمعرفة اتجاه القبلة 🧭";
+    }
   }
 
   // ==========================================
@@ -446,13 +507,21 @@
       }
 
       if (!orientationStarted) {
-        window.addEventListener(
-          "deviceorientation",
-          handleOrientation,
-          true
-        );
+        const eventName =
+          "ondeviceorientationabsolute" in window
+            ? "deviceorientationabsolute"
+            : "deviceorientation";
 
+        window.addEventListener(eventName, handleOrientation, true);
         orientationStarted = true;
+
+        // لو الجهاز ما بعتش أي قراءة
+        setTimeout(function () {
+          if (!compassActive) {
+            statusElement.textContent =
+              "لم تصل قراءات من المستشعر. تأكد من تفعيل البوصلة وإذن الحركة والاتجاه في المتصفح.";
+          }
+        }, 3000);
       }
 
       compassButton.textContent = "🧭 البوصلة مفعّلة";
