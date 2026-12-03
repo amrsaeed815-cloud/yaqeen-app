@@ -359,7 +359,8 @@
 
     return prayerTimes;
   }
-    // ==========================================
+
+  // ==========================================
   // الإعدادات
   // ==========================================
 
@@ -506,6 +507,7 @@
           <button type="button" id="enable-prayer-notifications">تفعيل إشعارات الصلاة</button>
           <button type="button" id="test-prayer-notification">تجربة الإشعارات</button>
           <button type="button" id="enable-exact-prayer-alarms">السماح بالتنبيه الدقيق للأذان على أندرويد</button>
+          <button type="button" id="enable-battery-exemption">استثناء يقين من توفير البطارية (مهم للأذان)</button>
           <p id="prayer-notification-status">حالة الإشعارات غير محددة</p>
         </div>
         <div class="prayer-cards" id="prayer-settings-cards"></div>
@@ -549,6 +551,8 @@
       ?.addEventListener("click", testNotification);
     document.getElementById("enable-exact-prayer-alarms")
       ?.addEventListener("click", requestNativeExactAlarmPermission);
+    document.getElementById("enable-battery-exemption")
+      ?.addEventListener("click", requestBatteryExemption);
 
     updateNotificationStatus();
     updateLocationLabel();
@@ -688,37 +692,6 @@
   }
 
   // ==========================================
-  // تخزين المواقيت وتحميلها
-  // ==========================================
-
-  function savePrayerCache(timings, date) {
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify({
-        date: dateKey(date),
-        latitude: locationData.latitude,
-        longitude: locationData.longitude,
-        timings
-      }));
-    } catch (error) {
-      console.error("تعذر حفظ المواقيت:", error);
-    }
-  }
-
-  function loadCachedPrayerTimes() {
-    try {
-      const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
-      if (cached && cached.timings && cached.date === todayKey() &&
-          Number(cached.latitude) === Number(locationData.latitude) &&
-          Number(cached.longitude) === Number(locationData.longitude)) {
-        prayerTimes = cached.timings;
-        return true;
-      }
-    } catch (error) {
-      console.error("خطأ في قراءة المواقيت المحفوظة:", error);
-    }
-    return false;
-  }
-    // ==========================================
   // تخزين المواقيت وتحميلها
   // ==========================================
 
@@ -930,11 +903,25 @@
     if (!s || (!s.duaEnabled && !testMode)) return;
     playAudio(DUA_FILE, s.duaVolume, "دعاء الشيخ الشعراوي");
   }
-    // ==========================================
+
+  // ==========================================
   // الإشعارات
   // ==========================================
 
   async function requestNotifications() {
+    const nativePlugin = getNativePrayerPlugin();
+    if (nativePlugin && typeof nativePlugin.requestNotificationPermission === "function") {
+      try {
+        await nativePlugin.requestNotificationPermission();
+        setText("prayer-notification-status", "اسمح بالإشعارات من النافذة التي ظهرت.");
+      } catch (error) {
+        console.error("خطأ طلب إذن الإشعارات:", error);
+        setText("prayer-notification-status",
+          "تعذر طلب الإذن. فعّل الإشعارات من إعدادات أندرويد.");
+      }
+      return;
+    }
+
     if (!("Notification" in window)) {
       setText("prayer-notification-status", "هذا الجهاز لا يدعم إشعارات المتصفح.");
       return;
@@ -1131,6 +1118,26 @@
     });
   }
 
+  async function requestBatteryExemption() {
+    const plugin = getNativePrayerPlugin();
+
+    if (!plugin || typeof plugin.requestIgnoreBatteryOptimizations !== "function") {
+      setText("prayer-notification-status",
+        "هذا الإعداد متاح داخل نسخة أندرويد الجديدة من التطبيق.");
+      return;
+    }
+
+    try {
+      await plugin.requestIgnoreBatteryOptimizations();
+      setText("prayer-notification-status",
+        "اختر «السماح» في النافذة التي ظهرت ثم ارجع إلى يقين.");
+    } catch (error) {
+      console.error("تعذر طلب استثناء البطارية:", error);
+      setText("prayer-notification-status",
+        "تعذر فتح الإعداد. من إعدادات أندرويد اجعل بطارية يقين «غير مقيّد».");
+    }
+  }
+
   async function requestNativeExactAlarmPermission() {
     const plugin = getNativePrayerPlugin();
     if (!plugin || typeof plugin.requestExactAlarmPermission !== "function") {
@@ -1170,7 +1177,7 @@
     try {
       const schedules = [];
 
-      for (let offset = 0; offset < 7; offset++) {
+      for (let offset = 0; offset < 14; offset++) {
         const day = new Date();
         day.setHours(0, 0, 0, 0);
         day.setDate(day.getDate() + offset);
@@ -1197,7 +1204,7 @@
         const adhanCount = schedules.filter(item => item.type === "adhan").length;
         setText("prayer-notification-status",
           "تمت جدولة " + alertCount + " تنبيهًا قبل الصلاة و" +
-          adhanCount + " موعد أذان للأيام السبعة القادمة على أندرويد.");
+          adhanCount + " موعد أذان للأيام الـ14 القادمة على أندرويد.");
       }
     } catch (error) {
       console.error("تعذرت جدولة الصلاة على أندرويد:", error);
@@ -1242,6 +1249,19 @@
     connectLegacyPrayerSettings();
 
     scheduleNativePrayerAlarms();
+
+    try {
+      const nativePlugin = getNativePrayerPlugin();
+      if (nativePlugin && !localStorage.getItem("yaqeen_native_setup_asked_v1")) {
+        localStorage.setItem("yaqeen_native_setup_asked_v1", "1");
+        if (typeof nativePlugin.requestNotificationPermission === "function") {
+          nativePlugin.requestNotificationPermission();
+        }
+      }
+    } catch (error) {
+      console.warn("setup prompt skipped:", error);
+    }
+
     loadPrayerTimes();
     startPrayerTimer();
   }
