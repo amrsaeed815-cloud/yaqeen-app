@@ -1,4 +1,3 @@
-
 "use strict";
 
 const fs = require("fs");
@@ -236,6 +235,47 @@ public class YaqeenPrayerPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void requestNotificationPermission(PluginCall call) {
+
+        if (Build.VERSION.SDK_INT >= 33
+                && getContext().checkSelfPermission(
+                    "android.permission.POST_NOTIFICATIONS"
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+
+            getActivity().requestPermissions(
+                new String[] { "android.permission.POST_NOTIFICATIONS" },
+                4321
+            );
+        }
+
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void requestIgnoreBatteryOptimizations(PluginCall call) {
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+
+            android.os.PowerManager pm = (android.os.PowerManager)
+                getContext().getSystemService(Context.POWER_SERVICE);
+
+            String pkg = getContext().getPackageName();
+
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(pkg)) {
+
+                Intent intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                );
+
+                intent.setData(android.net.Uri.parse("package:" + pkg));
+                getActivity().startActivity(intent);
+            }
+        }
+
+        call.resolve();
+    }
+
+    @PluginMethod
     public void cancel(PluginCall call) {
         cancelAll(getContext(), true);
         call.resolve();
@@ -447,6 +487,11 @@ public class YaqeenAdhanService extends Service {
                 continueOrFinish(isAdhan, startId);
                 return;
             }
+
+            player.setWakeMode(
+                getApplicationContext(),
+                android.os.PowerManager.PARTIAL_WAKE_LOCK
+            );
 
             MediaPlayer currentPlayer = player;
 
@@ -698,6 +743,7 @@ const permissions = [
   "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
   "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
 ];
+
 for (const permission of permissions) {
 
   if (!manifest.includes('android:name="' + permission + '"')) {
