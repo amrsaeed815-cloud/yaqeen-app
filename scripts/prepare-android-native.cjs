@@ -692,11 +692,12 @@ const permissions = [
   "android.permission.RECEIVE_BOOT_COMPLETED",
   "android.permission.WAKE_LOCK",
   "android.permission.SCHEDULE_EXACT_ALARM",
+  "android.permission.USE_EXACT_ALARM",
   "android.permission.POST_NOTIFICATIONS",
   "android.permission.FOREGROUND_SERVICE",
-  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+  "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
 ];
-
 for (const permission of permissions) {
 
   if (!manifest.includes('android:name="' + permission + '"')) {
