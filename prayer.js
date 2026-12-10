@@ -101,6 +101,23 @@
     return date;
   }
 
+  // فرق ساعة المنطقة المختارة (من timezone.js) عن ساعة الجهاز بالدقائق
+  // بيتطبق على العرض فقط، أما الأذان والمنبّهات فبتفضل على ساعة الجهاز
+  function getZoneShiftMinutes() {
+    try {
+      if (
+        window.YaqeenTime &&
+        typeof window.YaqeenTime.getShiftMinutes === "function"
+      ) {
+        const shift = Number(window.YaqeenTime.getShiftMinutes());
+        return Number.isFinite(shift) ? shift : 0;
+      }
+    } catch (error) {
+      console.warn("تعذر قراءة فرق التوقيت:", error);
+    }
+    return 0;
+  }
+
   function formatTime(time) {
     if (!time) return "--:--";
 
@@ -114,6 +131,7 @@
 
     const date = new Date();
     date.setHours(hour, minute, 0, 0);
+    date.setMinutes(date.getMinutes() + getZoneShiftMinutes());
 
     return date.toLocaleTimeString("ar-EG", {
       hour: "2-digit",
@@ -474,6 +492,42 @@
         { enableHighAccuracy: false, timeout: 10000, maximumAge: 3600000 }
       );
     });
+  }
+
+  // ==========================================
+  // طلب الموقع عند أول تشغيل
+  // بيرجّع true لو طلب الموقع وحمّل المواقيت بنفسه،
+  // و false لو مش أول تشغيل (يعني initPrayerSystem هو اللي يحمّل)
+  // ==========================================
+
+  async function askForLocationOnFirstRun() {
+    const ASKED_KEY = "yaqeen_location_asked_v1";
+
+    try {
+      // لو الموقع محفوظ قبل كده أو اتطلب قبل كده، منطلبوش تاني
+      if (localStorage.getItem(LOCATION_KEY) ||
+          localStorage.getItem(ASKED_KEY)) {
+        return false;
+      }
+      localStorage.setItem(ASKED_KEY, "1");
+    } catch (error) {
+      return false;
+    }
+
+    const success = await getLocation();
+
+    if (success) {
+      updateLocationLabel();
+      lastNativeScheduleSignature = "";
+    } else {
+      setText(
+        "prayer-audio-status",
+        "لم يتم تحديد موقعك، تم استخدام القاهرة. يمكنك تحديث الموقع من إعدادات الصلاة."
+      );
+    }
+
+    await loadPrayerTimes();
+    return true;
   }
 
   // ==========================================
@@ -1227,6 +1281,11 @@
     }
   });
 
+  // تحديث المواقيت المعروضة فورًا لما المنطقة الزمنية أو وضع الصيفي/الشتوي يتغير
+  window.addEventListener("yaqeen-timezone-change", () => {
+    renderPrayerTimes();
+  });
+
   // ==========================================
   // بدء النظام
   // ==========================================
@@ -1262,8 +1321,18 @@
       console.warn("setup prompt skipped:", error);
     }
 
-    loadPrayerTimes();
     startPrayerTimer();
+
+    // أول تشغيل: نطلب الموقع الأول وبعدين نحمّل المواقيت بالموقع الجديد
+    // بعد كده (أو لو الموقع محفوظ): تحميل عادي
+    askForLocationOnFirstRun()
+      .then(handled => {
+        if (!handled) loadPrayerTimes();
+      })
+      .catch(error => {
+        console.error("تعذر طلب الموقع:", error);
+        loadPrayerTimes();
+      });
   }
 
   if (document.readyState === "loading") {
