@@ -1,4 +1,3 @@
-
 (function () {
   "use strict";
 
@@ -40,44 +39,73 @@
     console.warn("تعذر قراءة إعدادات التوقيت المحفوظة");
   }
 
+  // ==========================================
+  // أسماء العرض للمدن (بدون اسم القارة)
+  // ==========================================
+
+  const ZONE_LABELS = {
+    "Africa/Cairo": "Cairo, Egypt",
+    "Africa/Casablanca": "Casablanca, Morocco",
+    "Africa/Tunis": "Tunis, Tunisia",
+    "Africa/Algiers": "Algiers, Algeria",
+    "Africa/Tripoli": "Tripoli, Libya",
+    "Africa/Khartoum": "Khartoum, Sudan",
+    "Asia/Riyadh": "Riyadh, Saudi Arabia",
+    "Asia/Dubai": "Dubai, UAE",
+    "Asia/Kuwait": "Kuwait City, Kuwait",
+    "Asia/Qatar": "Doha, Qatar",
+    "Asia/Bahrain": "Manama, Bahrain",
+    "Asia/Muscat": "Muscat, Oman",
+    "Asia/Aden": "Aden, Yemen",
+    "Asia/Baghdad": "Baghdad, Iraq",
+    "Asia/Beirut": "Beirut, Lebanon",
+    "Asia/Damascus": "Damascus, Syria",
+    "Asia/Amman": "Amman, Jordan",
+    "Asia/Jerusalem": "Jerusalem",
+    "Asia/Istanbul": "Istanbul, Turkey",
+    "Europe/Istanbul": "Istanbul, Turkey",
+    "Asia/Karachi": "Karachi, Pakistan",
+    "Asia/Kolkata": "Kolkata, India",
+    "Asia/Tokyo": "Tokyo, Japan",
+    "Asia/Shanghai": "Shanghai, China",
+    "Asia/Singapore": "Singapore",
+    "Europe/Amsterdam": "Amsterdam, Netherlands",
+    "Europe/London": "London, United Kingdom",
+    "Europe/Paris": "Paris, France",
+    "Europe/Berlin": "Berlin, Germany",
+    "Europe/Rome": "Rome, Italy",
+    "Europe/Moscow": "Moscow, Russia",
+    "America/New_York": "New York, USA",
+    "America/Chicago": "Chicago, USA",
+    "America/Denver": "Denver, USA",
+    "America/Los_Angeles": "Los Angeles, USA",
+    "America/Toronto": "Toronto, Canada",
+    "Australia/Sydney": "Sydney, Australia"
+  };
+
+  // أي منطقة مش في القائمة بتظهر باسم المدينة فقط (بدون Africa/Asia/...)
+  function formatZoneName(zone) {
+    if (ZONE_LABELS[zone]) {
+      return ZONE_LABELS[zone];
+    }
+
+    return String(zone).split("/").pop().replace(/_/g, " ");
+  }
+
   // قائمة المناطق الزمنية
   function getZones() {
     if (typeof Intl.supportedValuesOf === "function") {
       return Intl.supportedValuesOf("timeZone");
     }
 
-    return [
-      "Africa/Cairo",
-      "Africa/Casablanca",
-      "Africa/Tunis",
-      "Asia/Riyadh",
-      "Asia/Dubai",
-      "Asia/Kuwait",
-      "Asia/Qatar",
-      "Asia/Amman",
-      "Asia/Jerusalem",
-      "Asia/Istanbul",
-      "Asia/Karachi",
-      "Asia/Kolkata",
-      "Asia/Tokyo",
-      "Asia/Shanghai",
-      "Asia/Singapore",
-      "Europe/Amsterdam",
-      "Europe/London",
-      "Europe/Paris",
-      "Europe/Berlin",
-      "Europe/Rome",
-      "Europe/Moscow",
-      "America/New_York",
-      "America/Chicago",
-      "America/Denver",
-      "America/Los_Angeles",
-      "America/Toronto",
-      "Australia/Sydney"
-    ];
+    return Object.keys(ZONE_LABELS);
   }
 
+  // ==========================================
   // حساب فرق التوقيت
+  // ==========================================
+
+  // فرق المنطقة عن UTC بالدقايق في لحظة معينة
   function getOffsetMinutes(date, zone) {
     const parts = new Intl.DateTimeFormat("en-GB", {
       timeZone: zone,
@@ -110,9 +138,9 @@
     );
   }
 
-  // تحديد التوقيت المطلوب
+  // الفرق المطلوب حسب الوضع (تلقائي / صيفي / شتوي)
   function getTargetOffset(date) {
-    const year = date.getFullYear();
+    const year = date.getUTCFullYear();
 
     const jan = getOffsetMinutes(
       new Date(Date.UTC(year, 0, 15, 12)),
@@ -137,21 +165,22 @@
     return getOffsetMinutes(date, selectedZone);
   }
 
-  // حساب الوقت المعروض
+  // التاريخ المعروض: بنزوّد فرق المنطقة على وقت UTC،
+  // وبعدين بنقرأه بـ timeZone: "UTC" فيطلع الوقت الصحيح للمدينة
   function getDisplayDate() {
     const now = new Date();
 
-    const actualOffset = getOffsetMinutes(
-      now,
-      selectedZone
-    );
-
-    const targetOffset = getTargetOffset(now);
-
     return new Date(
-      now.getTime() +
-      (targetOffset - actualOffset) * 60000
+      now.getTime() + getTargetOffset(now) * 60000
     );
+  }
+
+  // الفرق (بالدقايق) بين ساعة المنطقة المختارة وساعة الجهاز
+  // بيستخدمه prayer.js عشان مواقيت الصلاة المعروضة تتبع نفس الساعة
+  function getShiftMinutes(date) {
+    const d = date || new Date();
+
+    return getTargetOffset(d) - (-d.getTimezoneOffset());
   }
 
   // عرض الساعة بالأرقام العربية
@@ -198,13 +227,21 @@
     }).format(getDisplayDate());
   }
 
-  // حفظ الإعدادات
+  // حفظ الإعدادات + إبلاغ باقي الملفات بالتغيير
   function saveSettings() {
     try {
       localStorage.setItem(STORAGE_KEY, selectedZone);
       localStorage.setItem(MODE_KEY, selectedMode);
     } catch (error) {
       console.warn("تعذر حفظ إعدادات التوقيت");
+    }
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent("yaqeen-timezone-change")
+      );
+    } catch (error) {
+      console.warn("تعذر إرسال حدث تغيير التوقيت");
     }
   }
 
@@ -435,8 +472,8 @@
       <p id="yaqeen-time-note">
         تلقائي: يتبع قواعد المنطقة الزمنية.
         الاختيار الصيفي أو الشتوي يغيّر ساعة العرض
-        داخل التطبيق فقط، ولا يغيّر ساعة الجهاز
-        أو مواقيت الصلاة.
+        ومواقيت الصلاة المعروضة داخل التطبيق فقط،
+        ولا يغيّر ساعة الجهاز ولا منبّهات الأذان.
       </p>
     `;
 
@@ -451,7 +488,7 @@
       const option = document.createElement("option");
 
       option.value = zone;
-      option.textContent = zone.replace(/_/g, " ");
+      option.textContent = formatZoneName(zone);
 
       select.appendChild(option);
     });
@@ -460,7 +497,7 @@
       const option = document.createElement("option");
 
       option.value = selectedZone;
-      option.textContent = selectedZone;
+      option.textContent = formatZoneName(selectedZone);
 
       select.appendChild(option);
     }
@@ -547,7 +584,7 @@
 
       zone.textContent =
         "المنطقة الزمنية: " +
-        selectedZone.replace(/_/g, " ") +
+        formatZoneName(selectedZone) +
         " · الوضع: " +
         modeLabels[selectedMode];
     }
@@ -559,9 +596,15 @@
       return selectedZone;
     },
 
+    getZoneLabel: function () {
+      return formatZoneName(selectedZone);
+    },
+
     getMode: function () {
       return selectedMode;
     },
+
+    getShiftMinutes: getShiftMinutes,
 
     getTime: getLocalTime,
 
