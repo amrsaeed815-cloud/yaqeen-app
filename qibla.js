@@ -546,6 +546,86 @@
   // تحديد موقع المستخدم
   // ==========================================
 
+  function onLocationSuccess(position) {
+    const latitude = position.coords.latitude;
+    const longitude = position.coords.longitude;
+
+    qiblaBearing = calculateQibla(
+      latitude,
+      longitude
+    );
+
+    window.qiblaData = {
+      latitude: latitude,
+      longitude: longitude,
+      bearing: qiblaBearing
+    };
+
+    degreeElement.textContent =
+      qiblaBearing.toFixed(1) + "°";
+
+    directionElement.textContent =
+      "اتجاه القبلة: " + getDirection(qiblaBearing);
+
+    document.getElementById("qibla-result").style.display =
+      "block";
+
+    updateCompass();
+
+    locationButton.disabled = false;
+    locationButton.textContent =
+      "↻ إعادة تحديد الموقع";
+
+    statusElement.textContent =
+      "تم تحديد موقعك وحساب اتجاه القبلة بنجاح 💚";
+
+    // تشغيل البوصلة المتحركة تلقائيًا (ما عدا iPhone لأنه يحتاج ضغطة من المستخدم)
+    const needsUserTap =
+      typeof DeviceOrientationEvent !== "undefined" &&
+      typeof DeviceOrientationEvent.requestPermission === "function";
+
+    if (!needsUserTap && !orientationStarted) {
+      enableCompass();
+    }
+  }
+
+  function onLocationError(error) {
+    const errors = {
+      1: "لم تسمح بالوصول إلى الموقع. فعّل إذن الموقع للتطبيق. ولو الإذن مفعّل بالفعل وما زالت الرسالة تظهر، فالتطبيق نفسه محتاج تحديث صلاحية الموقع.",
+      2: "تعذر تحديد موقعك حاليًا. تأكد من تشغيل خدمة الموقع (GPS) وحاول مرة أخرى.",
+      3: "انتهى وقت طلب الموقع. حاول مرة أخرى في مكان مفتوح."
+    };
+
+    statusElement.textContent =
+      errors[error.code] ||
+      "حدث خطأ أثناء تحديد الموقع.";
+
+    locationButton.disabled = false;
+    locationButton.textContent = "📍 حاول مرة أخرى";
+  }
+
+  function requestPosition(highAccuracy) {
+    navigator.geolocation.getCurrentPosition(
+      onLocationSuccess,
+
+      function (error) {
+        // لو فشل بدقة عالية (مش بسبب رفض الإذن)، نجرّب بدقة أقل
+        if (highAccuracy && error.code !== 1) {
+          statusElement.textContent =
+            "جارٍ المحاولة بدقة أقل...";
+          requestPosition(false);
+          return;
+        }
+
+        onLocationError(error);
+      },
+
+      highAccuracy
+        ? { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+        : { enableHighAccuracy: false, timeout: 20000, maximumAge: 600000 }
+    );
+  }
+
   function getUserLocation() {
     if (!navigator.geolocation) {
       statusElement.textContent =
@@ -567,62 +647,7 @@
     statusElement.textContent =
       "يرجى السماح للتطبيق بالوصول إلى موقعك.";
 
-    navigator.geolocation.getCurrentPosition(
-      function (position) {
-        const latitude = position.coords.latitude;
-        const longitude = position.coords.longitude;
-
-        qiblaBearing = calculateQibla(
-          latitude,
-          longitude
-        );
-
-        window.qiblaData = {
-          latitude: latitude,
-          longitude: longitude,
-          bearing: qiblaBearing
-        };
-
-        degreeElement.textContent =
-          qiblaBearing.toFixed(1) + "°";
-
-        directionElement.textContent =
-          "اتجاه القبلة: " + getDirection(qiblaBearing);
-
-        document.getElementById("qibla-result").style.display =
-          "block";
-
-        updateCompass();
-
-        locationButton.disabled = false;
-        locationButton.textContent =
-          "↻ إعادة تحديد الموقع";
-
-        statusElement.textContent =
-          "تم تحديد موقعك وحساب اتجاه القبلة بنجاح 💚";
-      },
-
-      function (error) {
-        const errors = {
-          1: "لم تسمح بالوصول إلى الموقع. فعّل إذن الموقع للتطبيق.",
-          2: "تعذر تحديد موقعك حاليًا. حاول مرة أخرى.",
-          3: "انتهى وقت طلب الموقع. حاول مرة أخرى."
-        };
-
-        statusElement.textContent =
-          errors[error.code] ||
-          "حدث خطأ أثناء تحديد الموقع.";
-
-        locationButton.disabled = false;
-        locationButton.textContent = "📍 حاول مرة أخرى";
-      },
-
-      {
-        enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 0
-      }
-    );
+    requestPosition(true);
   }
 
   // ==========================================
