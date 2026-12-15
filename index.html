@@ -509,6 +509,29 @@ if ("serviceWorker" in navigator) {
 }
 </script>
 <script src="duas.js"></script>
+<!-- تسجيل أول تشغيل للتطبيق بعد تثبيته -->
+<script>
+(function () {
+  const installKey = "yaqeen_install_counted_v1";
+
+  const isInstalled =
+    window.matchMedia("(display-mode: standalone)").matches ||
+    navigator.standalone === true;
+
+  if (!isInstalled) return;
+
+  if (localStorage.getItem(installKey)) return;
+
+  if (typeof window.gtag === "function") {
+    window.gtag("event", "app_install", {
+      app_name: "Yaqeen",
+      method: "standalone_first_launch"
+    });
+
+    localStorage.setItem(installKey, "1");
+  }
+})();
+</script>
 <script src="ruqyah.js"></script>
 </body>
 </html>
