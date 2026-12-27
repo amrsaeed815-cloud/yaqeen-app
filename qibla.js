@@ -66,27 +66,9 @@
     return normalizeAngle(deviceHeading + diff * 0.2);
   }
 
-  // اتجاه الجهاز مع تعويض الميلان
-  function tiltCompensatedHeading(alpha, beta, gamma) {
-    const r = Math.PI / 180;
-    const x = beta * r;
-    const y = gamma * r;
-    const z = alpha * r;
-
-    const cY = Math.cos(y), cZ = Math.cos(z);
-    const sX = Math.sin(x), sY = Math.sin(y), sZ = Math.sin(z);
-
-    const Vx = -cZ * sY - sZ * sX * cY;
-    const Vy = -sZ * sY + cZ * sX * cY;
-
-    let heading = Math.atan(Vx / Vy);
-    if (Vy < 0) {
-      heading += Math.PI;
-    } else if (Vx < 0) {
-      heading += 2 * Math.PI;
-    }
-
-    return heading * 180 / Math.PI;
+  // اتجاه الجهاز والموبايل نايم (أفقي)
+  function flatHeading(alpha) {
+    return normalizeAngle(360 - alpha);
   }
 
   function getDirection(degrees) {
@@ -334,7 +316,7 @@
         </div>
 
         <p class="qibla-compass-caption">
-          اجعل علامة الكعبة في اتجاه القبلة
+          ضع الهاتف أفقياً، ولفّ حتى تصبح الكعبة في الأعلى
         </p>
 
         <div class="qibla-info">
@@ -453,14 +435,10 @@
     // Android: اتجاه مطلق نحو الشمال
     } else if (
       typeof event.alpha === "number" &&
-      typeof event.beta === "number" &&
-      typeof event.gamma === "number" &&
       (event.absolute === true ||
         event.type === "deviceorientationabsolute")
     ) {
-      heading =
-        tiltCompensatedHeading(event.alpha, event.beta, event.gamma) +
-        getScreenAngle();
+      heading = flatHeading(event.alpha) + getScreenAngle();
 
     } else {
       return;
