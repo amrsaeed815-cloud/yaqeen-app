@@ -73,6 +73,14 @@ jobs:
       - name: Prepare native prayer system
         run: node scripts/prepare-android-native.cjs
 
+      - name: Add location permission
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          for P in ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION; do
+            grep -q "android.permission.$P\"" "$M" || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$P\" />\n</manifest>#" "$M"
+          done
+          grep -q "android.permission.ACCESS_FINE_LOCATION" "$M"
+
       - name: Set version and signing key
         env:
           YAQEEN_KEYSTORE: ${{ secrets.YAQEEN_KEYSTORE }}
