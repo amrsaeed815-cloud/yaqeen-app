@@ -185,13 +185,6 @@
       <h3>🎧 الابتهالات</h3>
       <p>الشيخ سيد النقشبندي</p>
       <div id="nasheed-player"></div>
-      <iframe
-        src="https://archive.org/embed/Naqshbandii?playlist=1&list_height=300"
-        width="100%"
-        height="350"
-        frameborder="0"
-        loading="lazy"
-        title="ابتهالات النقشبندي"></iframe>
     </div>
 
   </section>
@@ -566,6 +559,77 @@ if ("serviceWorker" in navigator) {
     if (pageId === "azkar") box.innerHTML = "";
     originalShow(pageId);
   };
+})();
+</script>
+<!-- ابتهالات النقشبندي (تشتغل من غير نت بعد التحميل) -->
+<script>
+(function () {
+  const list = [
+    { name: "مولاي", file: "./1.mp3" },
+    { name: "الله يا الله", file: "./2.mp3" },
+    { name: "نفسي يا رب", file: "./3.mp3" },
+    { name: "يا رب كرمك علينا", file: "./4.mp3" },
+    { name: "رباه ارفع مقتك عنا", file: "./5.mp3" },
+    { name: "في حبك ربي نتفاني", file: "./6.mp3" },
+    { name: "أقول أمتي", file: "./7.mp3" },
+    { name: "الكون صلاة وخشوع", file: "./8.mp3" },
+    { name: "ندخل بيتك", file: "./9.mp3" },
+    { name: "دعاء السائل المحروم", file: "./10.mp3" },
+    { name: "يا من يعلم", file: "./11.mp3" },
+    { name: "سبحانك يا كريم", file: "./12.mp3" },
+    { name: "أيها الناس", file: "./13.mp3" },
+    { name: "ربنا", file: "./14.mp3" },
+    { name: "أيها الساهر", file: "./15.mp3" }
+  ];
+  const CACHE = "yaqeen-nasheed";
+  const box = document.getElementById("nasheed-player");
+
+  list.forEach(function (item) {
+    const title = document.createElement("p");
+    title.textContent = item.name;
+
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = item.file;
+    audio.style.width = "100%";
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "⬇️ تحميل للاستماع من غير نت";
+    btn.style.cssText = "display:block;margin:8px auto 20px;padding:8px 16px;border:1px solid #c9a64b;border-radius:10px;background:transparent;color:inherit;cursor:pointer;";
+
+    box.append(title, audio, btn);
+    if (!("caches" in window)) { btn.style.display = "none"; return; }
+
+    // لو متحمل قبل كده شغّله من الموبايل
+    function useSaved() {
+      return caches.open(CACHE)
+        .then(function (c) { return c.match(item.file); })
+        .then(function (res) {
+          if (!res) return;
+          return res.blob().then(function (blob) {
+            audio.src = URL.createObjectURL(blob);
+            btn.textContent = "✓ متحمل، يشتغل من غير نت";
+            btn.disabled = true;
+          });
+        });
+    }
+
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      btn.textContent = "جاري التحميل...";
+      caches.open(CACHE)
+        .then(function (c) { return c.add(item.file); })
+        .then(useSaved)
+        .catch(function () {
+          btn.disabled = false;
+          btn.textContent = "فشل التحميل، حاول تاني";
+        });
+    });
+
+    useSaved();
+  });
 })();
 </script>
 </body>
