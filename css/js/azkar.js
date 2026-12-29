@@ -267,7 +267,7 @@
       const total = Math.max(1, Number(item.count) || 1);
 
       const state = {
-        remaining: getSavedCount(category, index, total),
+       remaining: total,
         total: total
       };
 
