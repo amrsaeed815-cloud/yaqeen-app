@@ -34,6 +34,12 @@ jobs:
       - name: Build web files
         run: npm run build
 
+      - name: Keep ibtihalat out of the APK
+        run: |
+          rm -f www/{1..15}.mp3
+          sed -i 's#file: "\./\([0-9]*\)\.mp3"#file: "https://amrsaeed815-cloud.github.io/yaqeen-app/\1.mp3"#g' www/index.html
+          find . -name "*.mp3" -size +5M -not -path "./node_modules/*" -exec du -h {} +
+
       - name: Add update message
         run: |
           cat > www/update.js <<'EOF'
