@@ -1,11 +1,8 @@
-
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
- 
 
 <!-- Google tag (gtag.js) -->
 <script async src="https://www.googletagmanager.com/gtag/js?id=G-SGZJ10VHWX"></script>
@@ -16,8 +13,6 @@
   gtag('config', 'G-SGZJ10VHWX');
 </script>
 
-
- 
   <meta name="theme-color" content="#080B10">
   <meta name="description" content="يقين - رفيقك إلى الله">
 
@@ -126,20 +121,21 @@
         <p>خدماتك الإسلامية</p>
         <span class="feature-link">افتح الآن ←</span>
       </button>
-<button class="feature-card" type="button" onclick="showPage('duas')">
-  <span class="feature-icon">🤲</span>
-  <h3>الأدعية</h3>
-  <p>أدعية من القرآن والسنة</p>
-  <span class="feature-link">افتح الآن ←</span>
-</button>
 
-<button class="feature-card" type="button" onclick="showPage('ruqyah')">
-  <span class="feature-icon">📿</span>
-  <h3>الرقية الشرعية</h3>
-  <p>آيات وأذكار الرقية الصحيحة</p>
-  <span class="feature-link">افتح الآن ←</span>
-</button>
-      
+      <button class="feature-card" type="button" onclick="showPage('duas')">
+        <span class="feature-icon">🤲</span>
+        <h3>الأدعية</h3>
+        <p>أدعية من القرآن والسنة</p>
+        <span class="feature-link">افتح الآن ←</span>
+      </button>
+
+      <button class="feature-card" type="button" onclick="showPage('ruqyah')">
+        <span class="feature-icon">📿</span>
+        <h3>الرقية الشرعية</h3>
+        <p>آيات وأذكار الرقية الصحيحة</p>
+        <span class="feature-link">افتح الآن ←</span>
+      </button>
+
     </div>
 
     <div class="daily-message">
@@ -219,7 +215,7 @@
 
   </section>
 
-    <!-- الأدعية -->
+  <!-- الأدعية -->
   <section id="duas" class="page">
 
     <div class="page-heading">
@@ -249,25 +245,26 @@
     <div id="duas-content"></div>
 
   </section>
- <!-- الرقية الشرعية -->
-<section id="ruqyah" class="page">
 
-  <div class="page-heading">
-    <span>📿</span>
-    <h2>الرقية الشرعية</h2>
-    <p>آيات من القرآن وأذكار صحيحة للرقية</p>
-  </div>
+  <!-- الرقية الشرعية -->
+  <section id="ruqyah" class="page">
 
-  <div class="content-card">
-    <h3>🤍 الرقية من القرآن والسنة</h3>
-    <p>اقرأ الآيات والأذكار بتدبر، مع متابعة عدد مرات التكرار.</p>
-  </div>
+    <div class="page-heading">
+      <span>📿</span>
+      <h2>الرقية الشرعية</h2>
+      <p>آيات من القرآن وأذكار صحيحة للرقية</p>
+    </div>
 
-  <div id="ruqyah-content"></div>
+    <div class="content-card">
+      <h3>🤍 الرقية من القرآن والسنة</h3>
+      <p>اقرأ الآيات والأذكار بتدبر، مع متابعة عدد مرات التكرار.</p>
+    </div>
 
-</section>
+    <div id="ruqyah-content"></div>
+
+  </section>
+
   <!-- الصلاة والأذان -->
-  
   <section id="prayer" class="page">
 
     <div class="page-heading">
@@ -533,5 +530,36 @@ if ("serviceWorker" in navigator) {
 })();
 </script>
 <script src="ruqyah.js"></script>
+
+<!-- تصفير الأذكار والنزول ليها تلقائيًا -->
+<script>
+(function () {
+  const originalLoad = window.loadAzkar;
+  const originalShow = window.showPage;
+  const box = document.getElementById("azkar-content");
+
+  window.loadAzkar = function (type) {
+    originalLoad(type);
+
+    setTimeout(function () {
+      // تصفير كل العدادات
+      box.querySelectorAll("button").forEach(function (btn) {
+        if (btn.textContent.includes("إعادة العداد")) btn.click();
+      });
+
+      // النزول لأول ذكر
+      const header = document.querySelector(".top-header");
+      const top = box.getBoundingClientRect().top + window.scrollY
+                  - header.offsetHeight - 10;
+      window.scrollTo({ top: top, behavior: "smooth" });
+    }, 100);
+  };
+
+  window.showPage = function (pageId) {
+    if (pageId === "azkar") box.innerHTML = "";
+    originalShow(pageId);
+  };
+})();
+</script>
 </body>
 </html>
